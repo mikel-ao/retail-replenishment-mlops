@@ -27,3 +27,17 @@ BATCH_WEEKS = 4      # semanas por lote
 SHORTAGE_COST = 1.0  # € por unidad de venta perdida
 HOLDING_COST = 0.2   # € por unidad en estantería al final de la semana
 CRITICAL_RATIO = SHORTAGE_COST / (SHORTAGE_COST + HOLDING_COST)  # ≈ 0,83
+
+# Servicios (en el Mac; dentro de Docker se sobrescriben por variables de entorno)
+MLFLOW_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI", "http://localhost:5001")
+MONITORING_DB_URI = os.environ.get(
+    "MONITORING_DB_URI", "postgresql+psycopg2://monitoring:monitoring@localhost:5432/monitoring")
+MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "vn2-monitoring")
+
+# Reglas de decisión (umbrales iniciales; se calibran con los resultados)
+WAPE_MAX_RATIO = 1.10      # WAPE del lote / WAPE de referencia del champion
+DRIFT_THRESHOLD = 0.10     # distancia de Jensen-Shannon por columna (Evidently, log natural)
+DRIFT_MAX_SHARE = 0.30     # fracción de variables con drift que dispara el reentrenamiento
+PROMOTION_MIN_GAIN = 0.01  # el challenger tiene que bajar el WAPE del champion al menos un 1 %
+REF_WEEKS = 52             # referencia del drift: el último año del entrenamiento (todas las estaciones)
+DUEL_WEEKS = 2             # semanas finales del lote reservadas para el duelo champion/challenger

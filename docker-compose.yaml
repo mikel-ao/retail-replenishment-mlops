@@ -1,8 +1,8 @@
 # Stack de retail-replenishment-mlops en Docker Desktop (Mac, 6 GB para Docker).
 #   cp .env.example .env      (la primera vez)
 #   docker compose up -d --build
-# Fase 1: PostgreSQL + MinIO + MLflow. Airflow, la API, Grafana y el frontend se añaden después.
-# Webs: MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
+# Fase 2: PostgreSQL + MinIO + MLflow + Airflow. La API, Grafana y el frontend se añaden después.
+# Webs: Airflow http://localhost:8080 · MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
 
 services:
   postgres:
@@ -60,6 +60,34 @@ services:
       minio-init: { condition: service_completed_successfully }
     restart: unless-stopped
 
+  airflow:
+    build: { context: ., dockerfile: docker/airflow.dockerfile }
+    container_name: airflow
+    command: standalone
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports: ["8080:8080"]
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MONITORING_DB_URI: postgresql+psycopg2://monitoring:monitoring@postgres:5432/monitoring
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      PROJECT_DIR: /opt/airflow/project
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__PARALLELISM: "4"                     # solo corre una tarea pesada a la vez: la cadena es secuencial
+      AIRFLOW__API__WORKERS: "1"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # sin login: SOLO para local
+    volumes:
+      - ./dags:/opt/airflow/dags                           # DAGs
+      - ./src:/opt/airflow/project/src                     # paquete retail
+      - ./data:/opt/airflow/project/data:ro                # datos de VN2 (solo lectura)
+      - airflow_logs:/opt/airflow/logs
+    depends_on:
+      postgres: { condition: service_healthy }
+      mlflow: { condition: service_started }
+    restart: unless-stopped
+
 volumes:
   pg_data:
   minio_data:
+  airflow_logs:

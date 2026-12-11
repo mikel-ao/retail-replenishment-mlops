@@ -1,0 +1,19 @@
+name: retail-mlops
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pandas<3
+  - numpy
+  - scikit-learn
+  - xgboost
+  - prophet
+  - mlflow
+  - sqlalchemy
+  - psycopg2
+  - matplotlib
+  - python-dateutil
+  - ipykernel
+  - pip
+  - pip:
+      - evidently==0.7.23
