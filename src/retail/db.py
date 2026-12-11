@@ -34,6 +34,19 @@ sa.Table("model_events", meta,
          sa.Column("version", sa.Text), sa.Column("champion_version", sa.Text),
          sa.Column("wape_candidate", sa.Float), sa.Column("wape_champion", sa.Float), sa.Column("detail", sa.Text))
 
+sa.Table("batch_costs", meta,
+         sa.Column("batch", sa.Integer, primary_key=True), sa.Column("policy", sa.Text, primary_key=True),
+         sa.Column("batch_start", sa.Date), sa.Column("demand", sa.Float), sa.Column("sales", sa.Float),
+         sa.Column("lost", sa.Float), sa.Column("holding", sa.Float), sa.Column("shortage", sa.Float),
+         sa.Column("cost", sa.Float), sa.Column("fill_rate", sa.Float))
+
+sa.Table("api_log", meta,
+         sa.Column("id", sa.BigInteger().with_variant(sa.Integer, "sqlite"), primary_key=True, autoincrement=True),
+         sa.Column("ts", sa.DateTime(timezone=True), server_default=sa.func.now()),
+         sa.Column("endpoint", sa.Text), sa.Column("store", sa.Integer), sa.Column("product", sa.Integer),
+         sa.Column("week", sa.Date), sa.Column("model_version", sa.Text), sa.Column("forecast", sa.Float),
+         sa.Column("target_level", sa.Float), sa.Column("order_qty", sa.Float))
+
 _engines: dict = {}
 
 
@@ -55,6 +68,7 @@ def delete_batch(batch: int, weeks: list, uri: str | None = None):
         c.execute(table("predictions").delete().where(table("predictions").c.batch == batch))
         c.execute(table("batch_metrics").delete().where(table("batch_metrics").c.batch == batch))
         c.execute(table("model_events").delete().where(table("model_events").c.batch == batch))
+        c.execute(table("batch_costs").delete().where(table("batch_costs").c.batch == batch))
         c.execute(table("actuals").delete().where(table("actuals").c.week.in_(weeks)))
 
 
@@ -72,7 +86,7 @@ def insert_row(name: str, row: dict, uri: str | None = None):
 def reset(uri: str | None = None):
     """Vacía las tablas de monitorización (para repetir la simulación desde el principio)."""
     with engine(uri).begin() as c:
-        for name in ("predictions", "actuals", "batch_metrics", "model_events"):
+        for name in ("predictions", "actuals", "batch_metrics", "model_events", "batch_costs"):
             c.execute(table(name).delete())
 
 

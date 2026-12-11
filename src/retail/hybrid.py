@@ -7,7 +7,6 @@ por serie. Así XGBoost recibe la estacionalidad anual colocada por fecha y la t
 import logging
 
 import pandas as pd
-from prophet import Prophet
 
 from .config import MIN_LAG
 from .data import aggregate_demand
@@ -33,6 +32,7 @@ def fit_prophet_components(df: pd.DataFrame, cutoff: pd.Timestamp, level: str = 
     """Ajusta un Prophet por grupo con las semanas anteriores a `cutoff` y devuelve sus componentes
     para todas las semanas de `df` y, como mínimo, `horizon_weeks` semanas después de `cutoff`
     (para poder prever más allá de los datos, como en producción)."""
+    from prophet import Prophet  # solo al entrenar: la API no necesita Prophet
     agg = aggregate_demand(df, level)
     last = max(df["week"].max(), cutoff + pd.Timedelta(weeks=horizon_weeks))
     weeks = pd.DataFrame({"ds": pd.date_range(df["week"].min(), last, freq="7D")})

@@ -34,22 +34,32 @@ class HybridDemandModel(mlflow.pyfunc.PythonModel):
         import xgboost as xgb
         self.model = xgb.XGBRegressor()
         self.model.load_model(context.artifacts["xgb"])
+        self.q_model = None
+        if "xgb_q" in context.artifacts:
+            self.q_model = xgb.XGBRegressor()
+            self.q_model.load_model(context.artifacts["xgb_q"])
         self.comp = pd.read_csv(context.artifacts["prophet_components"], parse_dates=["week"])
         meta = json.loads(Path(context.artifacts["meta"]).read_text())
         self.features = meta["features"]
         self.categories = meta["categories"]
 
     def predict(self, context, model_input: pd.DataFrame, params=None) -> np.ndarray:
+        """kind="mean": demanda media de la semana (por defecto).
+        kind="q83": percentil 0,83 de la demanda acumulada de esa semana y las 2 siguientes (para pedir)."""
         from retail.hybrid import add_prophet_features
         df = model_input.copy()
         df["week"] = pd.to_datetime(df["week"])
         for c, cats in self.categories.items():
             df[c] = pd.Categorical(df[c], categories=cats)
         fx = add_prophet_features(df, self.comp)
-        return np.clip(self.model.predict(fx[self.features]), 0, None)
+        kind = (params or {}).get("kind", "mean")
+        model = self.q_model if kind == "q83" else self.model
+        if model is None:
+            raise ValueError("Este modelo no tiene modelo cuantílico")
+        return np.clip(model.predict(fx[self.features]), 0, None)
 
 
-def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Timestamp,
+def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Timestamp, q_model=None,
                metrics: dict | None = None, params: dict | None = None, tags: dict | None = None,
                aliases: tuple[str, ...] = (), version_tags: dict | None = None) -> str:
     """Registra el modelo en MLflow, le pone los alias indicados y devuelve su versión."""
@@ -60,6 +70,10 @@ def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Tim
     with tempfile.TemporaryDirectory() as tmp, mlflow.start_run(run_name=f"hybrid-{cutoff.date()}") as run:
         tmp = Path(tmp)
         model.save_model(tmp / "xgb.json")
+        files = [("xgb", "xgb.json"), ("prophet_components", "prophet_components.csv"), ("meta", "meta.json")]
+        if q_model is not None:
+            q_model.save_model(tmp / "xgb_q.json")
+            files.append(("xgb_q", "xgb_q.json"))
         comp.to_csv(tmp / "prophet_components.csv", index=False)
         (tmp / "meta.json").write_text(json.dumps({"features": model.features_, "categories": categories,
                                                    "cutoff": str(cutoff.date())}, default=int))
@@ -69,9 +83,10 @@ def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Tim
         info = mlflow.pyfunc.log_model(
             name="hybrid",
             python_model=HybridDemandModel(),
-            artifacts={k: str(tmp / f) for k, f in
-                       [("xgb", "xgb.json"), ("prophet_components", "prophet_components.csv"), ("meta", "meta.json")]},
+            artifacts={k: str(tmp / f) for k, f in files},
             code_paths=[str(PKG_DIR)],
+            signature=mlflow.models.infer_signature(
+                to_api_input(example), np.zeros(len(example)), params={"kind": "mean"}),
             input_example=to_api_input(example),
             pip_requirements=["pandas", "numpy", "scikit-learn", f"xgboost=={__import__('xgboost').__version__}"],
             registered_model_name=MODEL_NAME,
@@ -95,5 +110,36 @@ def to_api_input(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+CACHE_DIR = Path(os.environ.get("MODEL_CACHE_DIR", Path(tempfile.gettempdir()) / "vn2-model-cache"))
+
+
+def load_version(version: str | int, retries: int = 4):
+    """Carga una versión del registro. Se descarga una sola vez a una caché local: las versiones no cambian,
+    y descargar cada vez satura el servidor de MLflow (cada modelo son ~25 ficheros a través de MinIO).
+    Si la descarga se corta, se reintenta."""
+    import shutil
+    import time
+    from mlflow.artifacts import download_artifacts
+
+    path = CACHE_DIR / MODEL_NAME / str(version)
+    if not (path / "MLmodel").exists():
+        for attempt in range(1, retries + 1):
+            tmp = path.with_name(f"{path.name}.tmp")
+            shutil.rmtree(tmp, ignore_errors=True)
+            try:
+                download_artifacts(artifact_uri=f"models:/{MODEL_NAME}/{version}", dst_path=str(tmp))
+                shutil.rmtree(path, ignore_errors=True)
+                tmp.rename(path)
+                break
+            except Exception as exc:  # noqa: BLE001
+                if attempt == retries:
+                    raise
+                print(f"Descarga de v{version} cortada ({exc.__class__.__name__}); reintento {attempt}/{retries - 1}")
+                time.sleep(5 * attempt)
+    return mlflow.pyfunc.load_model(str(path))
+
+
 def load(alias: str = "champion"):
-    return mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@{alias}")
+    """Carga la versión a la que apunta el alias (@champion o @frozen)."""
+    v = mlflow.MlflowClient().get_model_version_by_alias(MODEL_NAME, alias)
+    return load_version(v.version)

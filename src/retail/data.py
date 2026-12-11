@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .config import DATA_DIR, ID_COLS, STREAM_END
+from .config import DATA_DIR, HIERARCHY, ID_COLS, STREAM_END
 
 
 def _one(data_dir: Path, pattern: str) -> Path:
@@ -66,3 +66,15 @@ def aggregate_demand(df: pd.DataFrame, level: str = "DepartmentGroup") -> pd.Dat
     }).reset_index()
     out["demand"] = out["mean_in_stock"] * out["n_active"]
     return out[[level, "week", "sales_raw", "demand"]]
+
+
+def extend_future(df: pd.DataFrame, n_weeks: int) -> pd.DataFrame:
+    """Añade `n_weeks` semanas sin ventas después de la última, para todas las series. Con variables que
+    solo usan t-3 o antes, se puede prever hasta 3 semanas más allá del último dato."""
+    last = df["week"].max()
+    series = df.drop_duplicates(ID_COLS)[ID_COLS + [c for c in df.columns if c in HIERARCHY]]
+    future = [series.assign(week=last + pd.Timedelta(weeks=k), sales=float("nan"), in_stock=pd.NA,
+                            demand_obs=float("nan")) for k in range(1, n_weeks + 1)]
+    out = pd.concat([df, *future], ignore_index=True)
+    out["in_stock"] = out["in_stock"].astype("boolean")
+    return out.sort_values(ID_COLS + ["week"]).reset_index(drop=True)

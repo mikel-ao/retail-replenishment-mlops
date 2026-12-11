@@ -4,6 +4,7 @@ Cada lote se divide en pasos, uno por tarea de Airflow (los DAGs solo llaman a e
   ingest    llegan las ventas reales y el indicador de stock del lote             DAG vn2_ingesta
   predict   previsiones a 3 semanas vista del champion y del modelo congelado     DAG vn2_ingesta
   monitor   calidad, WAPE, drift (Evidently) y decisión                           DAG vn2_monitorizacion
+  costs     coste en € de la política de pedidos: sistema, congelado y benchmark   DAG vn2_monitorizacion
   duel      challenger entrenado sin las 2 últimas semanas del lote; compite      DAG vn2_entrenamiento
             contra el champion en esas 2 semanas, que ninguno ha visto
   promote   si gana: se reentrena con el lote completo y pasa a @champion         DAG vn2_despliegue
@@ -13,10 +14,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import mlflow
+import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import db, hybrid, models, monitor, registry
+from . import db, hybrid, models, monitor, policy, registry
 from .data import load_clean
 from .features import build_features
 from .metrics import wape
@@ -165,9 +167,69 @@ def monitor_batch(number: int) -> dict:
     return m
 
 
+# ---------------------------------------------------------------- 3b. costes
+def costs_batch(number: int) -> dict:
+    """Coste de la política de pedidos hasta el final del lote, con las reglas de VN2, para 3 políticas:
+    sistema (el champion de cada lote), congelado y benchmark oficial. Se guarda el coste del lote.
+
+    Se simula desde el primer lote cada vez: el stock de un lote depende de los pedidos de los anteriores."""
+    b = get_batch(number)
+    df, fe = dataset()
+    weeks = list(pd.date_range(C.STREAM_START, b.end, freq="7D"))
+    rows = fe[fe["week"].between(C.STREAM_START, b.end)]
+    demand = policy._matrix(rows, "sales", weeks)
+    index = demand.index
+    state = policy.initial_state(df, index)
+
+    hist = db.read("SELECT batch, model_version FROM batch_metrics WHERE batch <= :b", {"b": number})
+    missing = sorted(set(range(1, number + 1)) - set(hist["batch"]))
+    if missing:
+        # Sin el champion de un lote no se puede simular su inventario, y los costes siguientes saldrían mal
+        raise ValueError(f"Faltan las métricas de los lotes {missing}: ejecútalos antes que el lote {number}")
+    champ_of_batch = dict(zip(hist["batch"], hist["model_version"]))
+    frozen_v = str(_version("frozen").version)
+
+    def q83(version: str, mask) -> pd.Series:
+        m = registry.load_version(version)
+        r = rows[mask]
+        return pd.Series(m.predict(model_input(r, m.unwrap_python_model().features), params={"kind": "q83"}),
+                         index=r.index)
+
+    s_champ = pd.Series(np.nan, index=rows.index)
+    for v in sorted(set(champ_of_batch.values()), key=int):
+        bs = [get_batch(n) for n, vv in champ_of_batch.items() if vv == v]
+        mask = np.zeros(len(rows), bool)
+        for bb in bs:
+            mask |= rows["week"].between(bb.start, bb.end).to_numpy()
+        s_champ.loc[rows.index[mask]] = q83(v, mask)
+    s_frozen = q83(frozen_v, np.ones(len(rows), bool))
+    targets = {
+        "sistema": policy._matrix(rows.assign(S=s_champ), "S", weeks).reindex(index).fillna(0),
+        "congelado": policy._matrix(rows.assign(S=s_frozen), "S", weeks).reindex(index).fillna(0),
+        "benchmark": policy.benchmark_order_up_to(df, weeks).reindex(index).fillna(0),
+    }
+    out = {}
+    for name, S in targets.items():
+        w = policy.simulate(demand, S, state)
+        w = w.iloc[policy.SETUP_WEEKS:]
+        w = w[w["week"].between(b.start, b.end)]
+        agg = w[["demand", "sales", "lost", "holding", "shortage", "cost"]].sum()
+        out[name] = {"batch": b.number, "policy": name, "batch_start": b.start.date(), **agg.to_dict(),
+                     "fill_rate": float(agg["sales"] / agg["demand"]) if agg["demand"] else None}
+    with db.engine().begin() as c:
+        t = db.table("batch_costs")
+        c.execute(t.delete().where(t.c.batch == b.number))
+        c.execute(t.insert(), list(out.values()))
+        bm = db.table("batch_metrics")
+        c.execute(bm.update().where(bm.c.batch == b.number).values(
+            cost_champion=out["sistema"]["cost"], cost_frozen=out["congelado"]["cost"]))
+    print(f"Lote {b.number}: coste " + ", ".join(f"{k} {v['cost']:,.0f} €" for k, v in out.items()))
+    return {k: round(v["cost"], 1) for k, v in out.items()}
+
+
 # ------------------------------------------------------------------ 4. duelo
 def _fit_hybrid(cutoff: pd.Timestamp):
-    """Prophet y XGBoost entrenados con las semanas anteriores a `cutoff`."""
+    """Prophet, XGBoost de la media y XGBoost cuantílico, entrenados con las semanas anteriores a `cutoff`."""
     df, fe = dataset()
     comp = hybrid.fit_prophet_components(df, cutoff)
     fx = hybrid.add_prophet_features(fe, comp)
@@ -202,10 +264,12 @@ def duel(number: int, trigger: str = "manual") -> dict:
 def promote(number: int, duel_result: dict) -> str:
     """Reentrena con el lote completo, registra la versión nueva y la pone como @champion."""
     b = get_batch(number)
-    model, comp, _, train = _fit_hybrid(b.end + pd.Timedelta(weeks=1))
+    cutoff = b.end + pd.Timedelta(weeks=1)
+    model, comp, fx, train = _fit_hybrid(cutoff)
+    q_model = models.fit_quantile(fx, cutoff, model.features_)
     r = duel_result
     version = registry.log_hybrid(
-        model, comp, train, cutoff=b.end,
+        model, comp, train, cutoff=b.end, q_model=q_model,
         metrics={"duel_wape_challenger": r["wape_challenger"], "duel_wape_champion": r["wape_champion"]},
         tags={"stage": "retrain", "batch": str(b.number), "trigger": r["trigger"]},
         aliases=("champion",), version_tags={"wape_ref": str(r["wape_challenger"])})
@@ -223,6 +287,7 @@ def run_batch(number: int) -> dict:
     ingest(number)
     predict(number)
     m = monitor_batch(number)
+    costs_batch(number)
     if m["decision"].startswith("retrain"):
         r = duel(number, m["decision"])
         if r["promote"]:

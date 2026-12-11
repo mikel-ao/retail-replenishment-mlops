@@ -662,6 +662,297 @@
     "overrides": []
    },
    "options": {}
+  },
+  {
+   "type": "stat",
+   "title": "Coste total · sistema",
+   "description": "Almacén (0,2 €/ud.) + ventas perdidas (1 €/ud.), reglas de VN2. Sin las 2 semanas de preparación.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 38,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT sum(cost) FROM batch_costs WHERE policy='sistema'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "id": 14
+  },
+  {
+   "type": "stat",
+   "title": "Coste total · congelado",
+   "description": "La misma política con el modelo que no se reentrena.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 38,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT sum(cost) FROM batch_costs WHERE policy='congelado'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "id": 15
+  },
+  {
+   "type": "stat",
+   "title": "Coste total · benchmark VN2",
+   "description": "Media móvil estacional y 4 semanas de cobertura (benchmark oficial de la competición).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 38,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT sum(cost) FROM batch_costs WHERE policy='benchmark'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "id": 16
+  },
+  {
+   "type": "stat",
+   "title": "Ahorro del reentrenamiento",
+   "description": "Coste del congelado menos coste del sistema.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 38,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT sum(CASE WHEN policy='congelado' THEN cost ELSE 0 END) - sum(CASE WHEN policy='sistema' THEN cost ELSE 0 END) FROM batch_costs"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "id": 17
+  },
+  {
+   "type": "timeseries",
+   "title": "Ahorro acumulado del sistema (€): positivo = el sistema cuesta menos",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 42,
+    "w": 16,
+    "h": 9
+   },
+   "description": "Coste de la otra política menos coste del sistema, acumulado lote a lote. Reglas oficiales de VN2.",
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "WITH p AS (SELECT batch, batch_start, sum(cost) FILTER (WHERE policy='sistema') AS s, sum(cost) FILTER (WHERE policy='congelado') AS c, sum(cost) FILTER (WHERE policy='benchmark') AS b FROM batch_costs GROUP BY batch, batch_start) SELECT batch_start::timestamp AS time, sum(c - s) OVER (ORDER BY batch) AS \"Frente al congelado\", sum(b - s) OVER (ORDER BY batch) AS \"Frente al benchmark VN2\" FROM p ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "always",
+      "thresholdsStyle": {
+       "mode": "line"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "transparent",
+        "value": null
+       },
+       {
+        "color": "#888888",
+        "value": 0
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "id": 18
+  },
+  {
+   "type": "table",
+   "title": "Nivel de servicio y coste por política",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 42,
+    "w": 8,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT policy AS \"Política\", round((sum(sales) / sum(demand) * 100)::numeric, 1) AS \"Servicio %\", round(sum(holding)::numeric) AS \"Almacén €\", round(sum(shortage)::numeric) AS \"Ventas perdidas €\", round(sum(cost)::numeric) AS \"Total €\" FROM batch_costs GROUP BY policy ORDER BY 5"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {},
+   "id": 19
   }
  ]
 }

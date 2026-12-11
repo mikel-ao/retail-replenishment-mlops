@@ -19,6 +19,7 @@ from _common import LOTE_PARAM, batch_number, pipeline
     max_active_runs=1,                                     # un lote no empieza hasta que acaba el anterior
     render_template_as_native_obj=True,
     params={"lote": Param(None, **LOTE_PARAM)},
+    default_args={"retries": 2, "retry_delay": timedelta(seconds=30)},   # fallos de red con MLflow
     tags=["vn2", "ingesta"],
 )
 def vn2_ingesta():
@@ -44,6 +45,7 @@ def vn2_ingesta():
         conf="{{ ti.xcom_pull(task_ids='lote') }}",
         wait_for_completion=True,                          # el lote no termina hasta que termina la cadena
         deferrable=True,                                   # espera sin ocupar un hueco de ejecución
+        retries=0,                                         # los reintentos los hace el DAG lanzado, no este
         poke_interval=10,
         allowed_states=["success"],
         failed_states=["failed"],

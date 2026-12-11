@@ -35,9 +35,10 @@ def main():
     fx = hybrid.add_prophet_features(fe, comp)
     train = fx[fx["week"] <= config.TRAIN_END]
     model = models.fit_xgb(train)
+    q_model = models.fit_quantile(fx, config.STREAM_START, model.features_)
 
     version = registry.log_hybrid(
-        model, comp, train, cutoff=config.TRAIN_END, metrics=metrics,
+        model, comp, train, cutoff=config.TRAIN_END, q_model=q_model, metrics=metrics,
         params={k: v for k, v in models.XGB_PARAMS.items() if k not in ("n_jobs",)},
         tags={"stage": "initial", "model_type": "prophet+xgboost"},
         aliases=("champion", "frozen"),

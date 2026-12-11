@@ -21,12 +21,13 @@ XGB_PARAMS = dict(
 )
 
 
-def fit_xgb(train: pd.DataFrame, params: dict | None = None, features: list[str] | None = None):
-    """Entrena con las filas con demanda observada (semanas con stock)."""
+def fit_xgb(train: pd.DataFrame, params: dict | None = None, features: list[str] | None = None,
+            target: str = "demand_obs"):
+    """Entrena con las filas con el objetivo observado (semanas con stock)."""
     features = features or feature_columns(train)
-    tr = train[train["demand_obs"].notna()]
+    tr = train[train[target].notna()]
     model = xgb.XGBRegressor(**{**XGB_PARAMS, **(params or {})})
-    model.fit(tr[features], tr["demand_obs"])
+    model.fit(tr[features], tr[target])
     model.features_ = features
     return model
 
@@ -41,3 +42,18 @@ def xgb_backtest_fn(params: dict | None = None, features: list[str] | None = Non
         model = fit_xgb(df[df["week"] < start], params, features)
         return predict_xgb(model, df)
     return f
+
+
+def quantile_params() -> dict:
+    """XGBoost cuantílico (pérdida pinball) en el ratio crítico: 1 / (1 + 0,2) ≈ 0,83."""
+    from .config import CRITICAL_RATIO
+    p = {k: v for k, v in XGB_PARAMS.items() if k != "tweedie_variance_power"}
+    return {**p, "objective": "reg:quantileerror", "quantile_alpha": CRITICAL_RATIO}
+
+
+def fit_quantile(fx: pd.DataFrame, cutoff: pd.Timestamp, features: list[str] | None = None):
+    """Percentil 0,83 de la demanda de las 3 semanas siguientes. Solo filas cuyo objetivo completo
+    (t, t+1, t+2) es anterior a `cutoff`: si no, el modelo vería ventas del futuro."""
+    from .config import HORIZON
+    train = fx[fx["week"] <= cutoff - pd.Timedelta(weeks=HORIZON)]
+    return fit_xgb(train, quantile_params(), features, target="y3")

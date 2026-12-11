@@ -1,8 +1,8 @@
 # Stack de retail-replenishment-mlops en Docker Desktop (Mac, 6 GB para Docker).
 #   cp .env.example .env      (la primera vez)
 #   docker compose up -d --build
-# Fase 3: PostgreSQL + MinIO + MLflow + Airflow + Grafana. La API y el frontend se añaden después.
-# Webs: Grafana http://localhost:3000 · Airflow http://localhost:8080 · MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
+# Fase 4: PostgreSQL + MinIO + MLflow + Airflow + Grafana + API. El frontend se añade después.
+# Webs: API http://localhost:9696/docs · Grafana http://localhost:3000 · Airflow http://localhost:8080 · MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
 
 services:
   postgres:
@@ -71,6 +71,7 @@ services:
       MONITORING_DB_URI: postgresql+psycopg2://monitoring:monitoring@postgres:5432/monitoring
       MLFLOW_DISABLE_TELEMETRY: "true"
       PROJECT_DIR: /opt/airflow/project
+      API_URL: http://api:9696                            # el DAG de despliegue avisa a la API
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
@@ -82,6 +83,24 @@ services:
       - ./src:/opt/airflow/project/src                     # paquete retail
       - ./data:/opt/airflow/project/data:ro                # datos de VN2 (solo lectura)
       - airflow_logs:/opt/airflow/logs
+    depends_on:
+      postgres: { condition: service_healthy }
+      mlflow: { condition: service_started }
+    restart: unless-stopped
+
+  api:
+    build: { context: ., dockerfile: docker/api.dockerfile }
+    container_name: api
+    ports: ["9696:9696"]
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MONITORING_DB_URI: postgresql+psycopg2://monitoring:monitoring@postgres:5432/monitoring
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      PROJECT_DIR: /app
+    volumes:
+      - ./api:/app/api:ro                                  # código de la API
+      - ./src:/app/src:ro                                  # paquete retail (las mismas variables que al entrenar)
+      - ./data:/app/data:ro                                # datos de VN2, para calcular las variables
     depends_on:
       postgres: { condition: service_healthy }
       mlflow: { condition: service_started }

@@ -62,6 +62,11 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         df[f"is_{name}"] = df["week"].isin(set(weeks)).astype(int)
         df[f"is_{name}_prev"] = (df["week"] + pd.Timedelta(weeks=1)).isin(set(weeks)).astype(int)
 
+    # Objetivo del modelo cuantílico (no es una variable): demanda acumulada de t, t+1 y t+2,
+    # lo que tiene que cubrir un pedido hecho antes de la semana t. Desconocido si alguna semana no tuvo stock.
+    g_fut = df.groupby(ID_COLS, sort=False)["demand_obs"]
+    df["y3"] = df["demand_obs"] + g_fut.shift(-1) + g_fut.shift(-2)
+
     for c in ID_COLS + HIERARCHY:
         df[c] = df[c].astype("category")
     return df
@@ -69,5 +74,5 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def feature_columns(df: pd.DataFrame) -> list[str]:
     """Variables del modelo. Store y Product se excluyen: con ellas no mejora y aumenta el riesgo de memorizar series."""
-    skip = {"week", "sales", "in_stock", "demand_obs", *ID_COLS}
+    skip = {"week", "sales", "in_stock", "demand_obs", "y3", *ID_COLS}
     return [c for c in df.columns if c not in skip and not c.startswith("pred_")]
