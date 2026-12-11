@@ -1,0 +1,665 @@
+{
+ "uid": "vn2-mlops",
+ "title": "VN2 · monitorización del modelo de demanda",
+ "tags": [
+  "mlops",
+  "vn2"
+ ],
+ "timezone": "utc",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": true,
+ "refresh": "30s",
+ "time": {
+  "from": "2022-12-20T00:00:00Z",
+  "to": "2024-04-20T00:00:00Z"
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Promociones",
+    "enable": true,
+    "iconColor": "green",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "monitoring-pg"
+    },
+    "target": {
+     "refId": "Anno",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT batch_start::timestamp AS time, 'v' || version || ' pasa a @champion (lote ' || batch || ')' AS text FROM model_events WHERE event = 'promoted'"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "WAPE medio · sistema",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT avg(wape) FROM batch_metrics"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "description": "Error medio de los lotes con el modelo que se reentrena. Solo semanas con stock."
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "WAPE medio · congelado",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT avg(wape_frozen) FROM batch_metrics"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "description": "El champion inicial, que no se reentrena nunca."
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Mejora frente al congelado",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT 1 - sum(wape)/sum(wape_frozen) FROM batch_metrics"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "description": "Reducción relativa del error gracias al reentrenamiento."
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "@champion actual",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT 'v' || model_version FROM batch_metrics ORDER BY batch DESC LIMIT 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   },
+   "description": "Versión que sirvió el último lote."
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Reentrenamientos disparados",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM batch_metrics WHERE decision LIKE 'retrain%'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Modelos promocionados",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM model_events WHERE event = 'promoted'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "textMode": "value",
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "WAPE por lote: sistema frente a modelo congelado",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT batch_start::timestamp AS time, wape AS \"Sistema (reentrena)\", wape_frozen AS \"Congelado\" FROM batch_metrics ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "always",
+      "spanNulls": true
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "description": "Las líneas verticales marcan cuándo se promociona un modelo nuevo."
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Rendimiento: WAPE / referencia del champion",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT batch_start::timestamp AS time, wape_ratio AS \"WAPE / referencia\" FROM batch_metrics ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "always",
+      "spanNulls": true,
+      "thresholdsStyle": {
+       "mode": "line+area"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "transparent",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1.1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "description": "Por encima de 1,10 (zona roja) se reentrena por rendimiento."
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Data drift: % de variables con drift (Evidently)",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 13,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT batch_start::timestamp AS time, drift_share AS \"Variables con drift\" FROM batch_metrics ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "never",
+      "spanNulls": true,
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "thresholdsStyle": {
+       "mode": "line+area"
+      }
+     },
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "transparent",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.3
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "description": "Distancia de Jensen-Shannon > 0,10 frente al último año de entrenamiento. Desde el 30 % se reentrena."
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Roturas de stock: % de series sin stock",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT batch_start::timestamp AS time, pct_oos AS \"Sin stock\" FROM batch_metrics ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "never",
+      "spanNulls": true,
+      "drawStyle": "bars",
+      "fillOpacity": 70
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Sesgo del champion (positivo = prevé de más)",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 21,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT batch_start::timestamp AS time, bias AS \"Sesgo\" FROM batch_metrics ORDER BY 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 6,
+      "showPoints": "always",
+      "spanNulls": true
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "table",
+   "title": "Decisiones por lote",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT batch AS \"Lote\", batch_start AS \"Inicio\", round(wape::numeric,3) AS \"WAPE\", round(wape_frozen::numeric,3) AS \"Congelado\", round(drift_share::numeric,2) AS \"Drift\", 'v' || model_version AS \"Champion\", decision AS \"Decisión\" FROM batch_metrics ORDER BY batch"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 13,
+   "type": "table",
+   "title": "Duelos champion / challenger",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "monitoring-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 28,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "monitoring-pg"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT batch AS \"Lote\", event AS \"Resultado\", coalesce('v' || version, '-') AS \"Nueva versión\", 'v' || champion_version AS \"Champion\", round(wape_candidate::numeric,3) AS \"WAPE challenger\", round(wape_champion::numeric,3) AS \"WAPE champion\", detail AS \"Detalle\" FROM model_events ORDER BY batch"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {}
+  }
+ ]
+}

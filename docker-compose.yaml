@@ -1,8 +1,8 @@
 # Stack de retail-replenishment-mlops en Docker Desktop (Mac, 6 GB para Docker).
 #   cp .env.example .env      (la primera vez)
 #   docker compose up -d --build
-# Fase 2: PostgreSQL + MinIO + MLflow + Airflow. La API, Grafana y el frontend se añaden después.
-# Webs: Airflow http://localhost:8080 · MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
+# Fase 3: PostgreSQL + MinIO + MLflow + Airflow + Grafana. La API y el frontend se añaden después.
+# Webs: Grafana http://localhost:3000 · Airflow http://localhost:8080 · MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
 
 services:
   postgres:
@@ -87,7 +87,22 @@ services:
       mlflow: { condition: service_started }
     restart: unless-stopped
 
+  grafana:
+    image: grafana/grafana:latest           # fija la versión que acabes usando (docker compose images)
+    container_name: grafana
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/vn2.json
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro   # datasource y dashboard como código
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
 volumes:
   pg_data:
   minio_data:
   airflow_logs:
+  grafana_data:

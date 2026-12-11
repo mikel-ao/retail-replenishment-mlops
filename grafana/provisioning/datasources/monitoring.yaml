@@ -1,0 +1,17 @@
+# Datasource como código: Grafana lo crea al arrancar.
+# Usuario grafana = solo lectura sobre la base monitoring (ver postgres-init/init.sql).
+apiVersion: 1
+datasources:
+  - name: monitoring
+    uid: monitoring-pg            # el dashboard (vn2.json) lo referencia por este uid
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: grafana
+    isDefault: true
+    jsonData:
+      database: monitoring
+      sslmode: disable
+      postgresVersion: 1700
+    secureJsonData:
+      password: grafana
