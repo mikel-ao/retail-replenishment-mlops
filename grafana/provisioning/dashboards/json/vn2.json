@@ -480,7 +480,8 @@
         "value": 0.3
        }
       ]
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -532,7 +533,8 @@
       "drawStyle": "bars",
       "fillOpacity": 70
      },
-     "unit": "percentunit"
+     "unit": "percentunit",
+     "min": 0
     },
     "overrides": []
    },
