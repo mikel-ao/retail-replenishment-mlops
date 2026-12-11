@@ -1,0 +1,68 @@
+# CI/CD del CÓDIGO (no del modelo: el modelo lo reentrena y lo despliega Airflow).
+#   ci: en cada push y pull request, en las máquinas de GitHub.
+#   cd: solo al subir a main, en el Mac, a través de un runner self-hosted.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      AIRFLOW_HOME: /tmp/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: |
+          pip install "apache-airflow==3.4.0" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.11.txt"
+          pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Tests (pytest)
+        # Incluye: el simulador da los 4.334,0 € oficiales de VN2, las variables no usan datos del futuro,
+        # la API responde bien y los DAGs se cargan y recorren los 17 lotes.
+        run: pytest -q
+
+      - name: Las imágenes se construyen
+        run: |
+          cp .env.example .env
+          docker compose build
+
+  cd:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted            # el runner instalado en el Mac
+    env:
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+    steps:
+      - name: Actualizar el código
+        run: |
+          DIR="${DEPLOY_DIR:-$HOME/repos/retail-replenishment-mlops}"
+          cd "$DIR"
+          # --ff-only: si hay cambios locales sin subir, falla en lugar de pisarlos
+          git pull --ff-only origin main
+
+      - name: Levantar / actualizar los contenedores
+        run: |
+          cd "${DEPLOY_DIR:-$HOME/repos/retail-replenishment-mlops}"
+          docker compose up -d --build
+
+      - name: Prueba de humo
+        run: |
+          for url in localhost:5001/health localhost:9696/health localhost:3000/api/health; do
+            for i in $(seq 1 30); do curl -sf "$url" > /dev/null && break; sleep 5; done
+            curl -sf "$url" > /dev/null && echo "OK  $url" || { echo "FALLA $url"; exit 1; }
+          done

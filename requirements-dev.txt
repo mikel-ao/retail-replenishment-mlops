@@ -1,0 +1,14 @@
+# Tests y lint (CI). Airflow se instala aparte, con su fichero de restricciones.
+pandas<3               # evidently 0.7 no funciona con pandas 3
+numpy
+scikit-learn
+xgboost
+python-dateutil
+mlflow==3.18.1
+sqlalchemy
+psycopg2-binary
+fastapi
+uvicorn
+httpx
+pytest
+ruff

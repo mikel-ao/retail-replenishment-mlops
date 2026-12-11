@@ -79,7 +79,8 @@ def _log(endpoint: str, rows: pd.DataFrame, forecast, target=None, order=None) -
         _, v = _model()
         n = len(rows)
         db.insert_df("api_log", pd.DataFrame({
-            "endpoint": endpoint, "store": rows["Store"].astype(int).values, "product": rows["Product"].astype(int).values,
+            "endpoint": endpoint, "store": rows["Store"].astype(int).values,
+            "product": rows["Product"].astype(int).values,
             "week": rows["week"].dt.date.values, "model_version": v, "forecast": forecast,
             "target_level": target if target is not None else [None] * n,
             "order_qty": order if order is not None else [None] * n}))
@@ -143,7 +144,7 @@ def forecast(store: int, product: int, week: date,
     _log("forecast", rows, yhat)
     return ForecastResponse(store=store, product=product, model_version=_model()[1],
                             forecasts=[WeekForecast(week=w.date(), demand=round(float(y), 2))
-                                       for w, y in zip(rows["week"], yhat)])
+                                       for w, y in zip(rows["week"], yhat, strict=True)])
 
 
 class OrderRequest(BaseModel):

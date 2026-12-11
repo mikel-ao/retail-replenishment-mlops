@@ -2,11 +2,10 @@
 champion en esas 2 semanas. Si gana, lanza el despliegue y espera a que termine."""
 from datetime import datetime, timedelta
 
+from _common import LOTE_PARAM, batch_number, pipeline
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import Param, dag, task
-
-from _common import LOTE_PARAM, batch_number, pipeline
 
 
 @dag(

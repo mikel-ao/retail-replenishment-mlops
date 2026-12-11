@@ -1,5 +1,4 @@
 """Modelos de referencia. Todos usan solo información de t-3 o antes, igual que el modelo."""
-import numpy as np
 import pandas as pd
 
 from .config import ID_COLS, MIN_LAG

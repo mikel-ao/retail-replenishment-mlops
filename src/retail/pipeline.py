@@ -186,7 +186,7 @@ def costs_batch(number: int) -> dict:
     if missing:
         # Sin el champion de un lote no se puede simular su inventario, y los costes siguientes saldrían mal
         raise ValueError(f"Faltan las métricas de los lotes {missing}: ejecútalos antes que el lote {number}")
-    champ_of_batch = dict(zip(hist["batch"], hist["model_version"]))
+    champ_of_batch = dict(zip(hist["batch"], hist["model_version"], strict=True))
     frozen_v = str(_version("frozen").version)
 
     def q83(version: str, mask) -> pd.Series:

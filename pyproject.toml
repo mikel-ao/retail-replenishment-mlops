@@ -23,3 +23,15 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["vendor", "notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]       # errores, imports ordenados y fallos típicos (bugbear)
+ignore = ["B008"]                    # FastAPI usa Query(...) en los argumentos por diseño
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]

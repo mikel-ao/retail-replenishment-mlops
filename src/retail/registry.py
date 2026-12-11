@@ -67,7 +67,7 @@ def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Tim
     categories = {c: train[c].cat.categories.tolist() for c in HIERARCHY if c in train}
     example = train[["week", *HIERARCHY, *[f for f in model.features_ if f not in HIERARCHY
                                            and not f.startswith("p_")]]].tail(5)
-    with tempfile.TemporaryDirectory() as tmp, mlflow.start_run(run_name=f"hybrid-{cutoff.date()}") as run:
+    with tempfile.TemporaryDirectory() as tmp, mlflow.start_run(run_name=f"hybrid-{cutoff.date()}"):
         tmp = Path(tmp)
         model.save_model(tmp / "xgb.json")
         files = [("xgb", "xgb.json"), ("prophet_components", "prophet_components.csv"), ("meta", "meta.json")]
@@ -119,6 +119,7 @@ def load_version(version: str | int, retries: int = 4):
     Si la descarga se corta, se reintenta."""
     import shutil
     import time
+
     from mlflow.artifacts import download_artifacts
 
     path = CACHE_DIR / MODEL_NAME / str(version)

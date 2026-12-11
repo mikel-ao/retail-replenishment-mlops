@@ -3,11 +3,10 @@ ventas reales y las previsiones del champion y del congelado, y se lanza la moni
 Es el único DAG con horario: al activarlo recorre los 17 lotes (catchup) de uno en uno."""
 from datetime import datetime, timedelta
 
+from _common import LOTE_PARAM, batch_number, pipeline
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import Param, dag, task
 from airflow.timetables.trigger import DeltaTriggerTimetable
-
-from _common import LOTE_PARAM, batch_number, pipeline
 
 
 @dag(

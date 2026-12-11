@@ -4,7 +4,6 @@ Regla de oro: todas las variables de ventas van desplazadas al menos MIN_LAG (3)
 pedir en la semana t solo se conocen las ventas hasta t-1 y el pedido tiene que cubrir hasta t+2.
 Con ese desplazamiento, la predicción de una fila es la que se habría hecho 3 semanas antes.
 """
-import numpy as np
 import pandas as pd
 from dateutil.easter import easter
 
@@ -43,7 +42,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     base = g.shift(MIN_LAG)
     gb = base.groupby([df[c] for c in ID_COLS], sort=False)
     for w in WINDOWS:
-        df[f"ma_{w}"] = gb.transform(lambda s: s.rolling(w, min_periods=1).mean())
+        df[f"ma_{w}"] = gb.transform(lambda s, w=w: s.rolling(w, min_periods=1).mean())
     df["std_8"] = gb.transform(lambda s: s.rolling(8, min_periods=2).std())
     df["zero_share_13"] = (base.eq(0).astype(float).where(base.notna())
                            .groupby([df[c] for c in ID_COLS], sort=False)
@@ -73,6 +72,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def feature_columns(df: pd.DataFrame) -> list[str]:
-    """Variables del modelo. Store y Product se excluyen: con ellas no mejora y aumenta el riesgo de memorizar series."""
+    """Variables del modelo. Store y Product se excluyen: con ellas no mejora y aumenta el riesgo de
+    memorizar series."""
     skip = {"week", "sales", "in_stock", "demand_obs", "y3", *ID_COLS}
     return [c for c in df.columns if c not in skip and not c.startswith("pred_")]

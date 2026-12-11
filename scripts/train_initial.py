@@ -8,7 +8,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import pandas as pd  # noqa: E402
 
 from retail import backtest, baselines, config, data, features, hybrid, models, registry  # noqa: E402
 
@@ -48,7 +47,8 @@ def main():
     # Comprobación: el modelo cargado desde MLflow predice lo mismo que el modelo en memoria
     loaded = registry.load("champion")
     sample = fe[fe["week"] == config.STREAM_START].head(200)
-    cols = ["week", *config.HIERARCHY, *[f for f in model.features_ if f not in config.HIERARCHY and not f.startswith("p_")]]
+    cols = ["week", *config.HIERARCHY,
+            *[f for f in model.features_ if f not in config.HIERARCHY and not f.startswith("p_")]]
     a = loaded.predict(registry.to_api_input(sample[cols]))
     b = models.predict_xgb(model, hybrid.add_prophet_features(sample, comp)).values
     print("diferencia máxima memoria vs MLflow:", float(abs(a - b).max()))
