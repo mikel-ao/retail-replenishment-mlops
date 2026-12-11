@@ -15,6 +15,7 @@ dependencies = [
     "python-dateutil",
     "matplotlib",
     "prophet>=1.1",
+    "mlflow>=3.0",
 ]
 
 [tool.setuptools.packages.find]

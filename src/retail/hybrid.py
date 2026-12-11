@@ -29,11 +29,13 @@ PROPHET_FEATURES = ["p_yhat_ratio", "p_yearly", "p_trend_growth"]
 
 
 def fit_prophet_components(df: pd.DataFrame, cutoff: pd.Timestamp, level: str = LEVEL,
-                           params: dict | None = None) -> pd.DataFrame:
+                           params: dict | None = None, horizon_weeks: int = 52) -> pd.DataFrame:
     """Ajusta un Prophet por grupo con las semanas anteriores a `cutoff` y devuelve sus componentes
-    para todas las semanas de `df` (pasado y futuro)."""
+    para todas las semanas de `df` y, como mínimo, `horizon_weeks` semanas después de `cutoff`
+    (para poder prever más allá de los datos, como en producción)."""
     agg = aggregate_demand(df, level)
-    weeks = pd.DataFrame({"ds": sorted(df["week"].unique())})
+    last = max(df["week"].max(), cutoff + pd.Timedelta(weeks=horizon_weeks))
+    weeks = pd.DataFrame({"ds": pd.date_range(df["week"].min(), last, freq="7D")})
     out = []
     for g, d in agg.groupby(level):
         hist = d[d["week"] < cutoff].rename(columns={"week": "ds", "demand": "y"})[["ds", "y"]].dropna()

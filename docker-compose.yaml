@@ -1,0 +1,65 @@
+# Stack de retail-replenishment-mlops en Docker Desktop (Mac, 6 GB para Docker).
+#   cp .env.example .env      (la primera vez)
+#   docker compose up -d --build
+# Fase 1: PostgreSQL + MinIO + MLflow. Airflow, la API, Grafana y el frontend se añaden después.
+# Webs: MLflow http://localhost:5001 · consola de MinIO http://localhost:9001
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data                  # bases airflow, mlflow y monitoring
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro     # init.sql (solo la 1.ª vez)
+    ports: ["5432:5432"]                                   # para consultar desde el Mac (DBeaver, psql)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    # Las imágenes oficiales de MinIO se retiraron en octubre de 2025: imagen de Chainguard
+    image: cgr.dev/chainguard/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports: ["9001:9001"]                                   # consola web
+    volumes:
+      - minio_data:/data                                   # artefactos de MLflow
+    restart: unless-stopped
+
+  minio-init:                                              # crea el bucket y termina
+    image: python:3.11-slim
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+    command: sh -c "pip install -q boto3 && python /init/minio_init.py"
+    volumes:
+      - ./docker/minio_init.py:/init/minio_init.py:ro
+    depends_on: [minio]
+
+  mlflow:
+    build: { context: ., dockerfile: docker/mlflow.dockerfile }
+    container_name: mlflow
+    # En el Mac el puerto 5000 lo ocupa el receptor de AirPlay: MLflow se publica en el 5001
+    ports: ["5001:5000"]
+    environment:
+      MLFLOW_BACKEND_URI: postgresql+psycopg2://mlflow:mlflow@postgres:5432/mlflow
+      MLFLOW_ARTIFACTS_DESTINATION: s3://mlflow
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000           # "S3" = MinIO, no AWS
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  minio_data:
