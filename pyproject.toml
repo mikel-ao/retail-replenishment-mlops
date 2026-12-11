@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retail-replenishment-mlops"
+version = "0.1.0"
+description = "Reposición de stock en retail con VN2: previsión de demanda, política de pedidos y MLOps"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.1",
+    "numpy>=1.26",
+    "xgboost>=2.0",
+    "scikit-learn>=1.3",
+    "python-dateutil",
+    "matplotlib",
+    "prophet>=1.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

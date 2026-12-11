@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+*.zip
+.DS_Store
+Orders - my_policy/
+mlruns/
