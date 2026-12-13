@@ -1,0 +1,835 @@
+% Memoria de la práctica final de MLOps.
+% Compila con pdfLaTeX o XeLaTeX (en Overleaf, cualquiera de los dos). Dos pasadas para el índice.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+  \usepackage{polyglossia}
+  \setmainlanguage{spanish}
+  \gappto\captionsspanish{\renewcommand{\tablename}{Tabla}\renewcommand{\listtablename}{Índice de tablas}}
+\fi
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{csquotes}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric,decorations.pathreplacing}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{azul}{HTML}{4C72B0}
+\definecolor{naranja}{HTML}{DD8452}
+\definecolor{verde}{HTML}{55A868}
+\definecolor{rojo}{HTML}{C44E52}
+\definecolor{gris}{HTML}{8C8C8C}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+
+% Recuadro de "idea clave"
+\newcommand{\clave}[1]{%
+  \par\smallskip\noindent\fcolorbox{azul}{azul!6}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small #1}}\par\smallskip}
+
+% Captura de pantalla: si el fichero no existe, deja un hueco marcado (el documento compila igual)
+\newcommand{\captura}[3][\linewidth]{%
+  \IfFileExists{capturas/#2}{\includegraphics[width=#1]{capturas/#2}}{%
+    \fbox{\parbox[c][4cm][c]{\dimexpr#1-2\fboxsep-2\fboxrule}{\centering\color{gris}\small
+      Captura pendiente: \texttt{\detokenize{capturas/#2}}\\[2pt] #3}}}}
+
+% Figura generada a partir de los datos de la ejecución en Airflow
+\newcommand{\figura}[2]{%
+  \IfFileExists{fig/#1}{\includegraphics[width=\linewidth]{fig/#1}}{%
+    \fbox{\parbox[c][4cm][c]{0.9\linewidth}{\centering\color{gris}\small
+      Figura pendiente: \texttt{\detokenize{fig/#1}}\\[2pt] #2}}}}
+
+\input{resultados.tex}  % cifras de la ejecución en Airflow (las genera docs/memoria/figuras_resultados.py)
+
+\hypersetup{pdftitle={Reposición de stock con MLOps},pdfauthor={Mikel Añibarro Ortega}}
+
+\begin{document}
+
+% ============================================================== PORTADA
+\begin{titlepage}
+  \centering
+  \vspace*{2.5cm}
+  {\large Curso de Data Engineering · Práctica final de MLOps\par}
+  \vspace{1.5cm}
+  {\Huge\bfseries Reposición de stock con MLOps\par}
+  \vspace{0.4cm}
+  {\Large Previsión de demanda, pedidos y reentrenamiento automático\\ sobre el reto VN2\par}
+  \vspace{1.8cm}
+  \begin{tikzpicture}[scale=0.9, every node/.style={font=\small}]
+    \foreach \x/\h in {0/1.1,0.5/1.4,1/0.9,1.5/1.7,2/1.3,2.5/2.1,3/1.6,3.5/1.2,4/1.9,4.5/1.5}
+      \fill[azul!70] (\x,0) rectangle ++(0.38,\h);
+    \draw[naranja, very thick, dashed] (5,1.6) -- (5.5,1.8) -- (6,1.5) -- (6.5,1.9);
+    \foreach \x in {5,5.5,6,6.5} \fill[naranja] (\x+0.19,0) rectangle ++(0.38,0.12);
+    \draw[gris] (-0.2,0) -- (7,0);
+    \node[gris, anchor=north] at (2.3,-0.1) {ventas};
+    \node[naranja, anchor=north] at (5.9,-0.1) {previsión y pedido};
+  \end{tikzpicture}
+  \vfill
+  {\large Mikel Añibarro Ortega\par}
+  \vspace{0.3cm}
+  {Diciembre de 2026\par}
+  \vspace{0.3cm}
+  {\small Código: \url{https://github.com/mikel-ao/retail-replenishment-mlops}\par}
+\end{titlepage}
+
+% ============================================================== RESUMEN
+\section*{Resumen}
+Este trabajo construye un sistema que, cada semana, \textbf{propone cuánto reponer de cada producto en cada
+tienda} y se mantiene a sí mismo: mide si su modelo se degrada, lo reentrena cuando hace falta, enfrenta al
+modelo nuevo con el que está en producción y solo lo sustituye si es mejor. Se usan los datos públicos del
+reto de planificación de inventario VN2 (599 combinaciones de tienda y producto, 165 semanas).
+
+El modelo combina Prophet, para la tendencia y la estacionalidad, con XGBoost, para la demanda de cada serie,
+siguiendo el enfoque híbrido de Elorza et al.~\cite{elorza2026}. Un segundo XGBoost cuantílico calcula el nivel
+de stock objetivo en el percentil \(0{,}83\), que es el que minimiza el coste esperado con los costes del reto.
+Todo el ciclo de vida está automatizado: MLflow y MinIO para el registro de modelos, Postgres para la
+monitorización, Airflow para la orquestación, FastAPI para el servicio, Grafana y Evidently para la
+monitorización, Streamlit como interfaz y GitHub Actions para la integración y el despliegue continuos.
+
+En una producción simulada de 17 lotes de 4 semanas, el sistema con reentrenamiento tiene un error (WAPE)
+de \wapeSis{} frente a \wapeCong{} del mismo modelo sin reentrenar, gana en \lotesGanados{} de 17 lotes y
+reduce el coste de reposición en \ahorroCong{}. Frente a la regla sencilla de referencia del reto, el sistema es más barato hasta
+diciembre de 2023, pero un exceso de stock tras la temporada alta hace que \textbf{la regla de referencia
+acabe siendo \difBench{} más barata} en el total. El trabajo explica por qué y qué cambiaría para corregirlo.
+
+\tableofcontents
+\newpage
+
+% ============================================================== 1. INTRODUCCIÓN
+\section{Objetivo del trabajo}
+
+\subsection{El problema de negocio}
+Una cadena de tiendas tiene que decidir \emph{cada lunes} cuántas unidades pedir de cada producto. El
+pedido no llega enseguida: tarda dos semanas. La decisión tiene dos riesgos opuestos:
+
+\begin{itemize}
+  \item \textbf{Pedir de menos}: la tienda se queda sin stock y pierde ventas. En el reto VN2 cada unidad no
+        vendida cuesta \textbf{1~€}.
+  \item \textbf{Pedir de más}: el stock sobrante ocupa espacio y capital. Cada unidad que queda en la tienda
+        al final de la semana cuesta \textbf{0,20~€}.
+\end{itemize}
+
+No se trata, por tanto, de acertar la demanda media, sino de \textbf{tomar la decisión de pedido que menos
+cuesta}. Un buen pronóstico es el medio, no el fin.
+
+\subsection{El problema de MLOps}
+Un modelo que funciona el día que se entrena se degrada con el tiempo: cambian los hábitos de compra, los
+productos y la propia disponibilidad de stock. El objetivo técnico del trabajo es construir el ciclo completo
+que mantiene ese modelo en producción sin intervención manual:
+
+\begin{enumerate}
+  \item \textbf{Entrenamiento} de un modelo de previsión y de una política de pedidos.
+  \item \textbf{Registro y seguimiento} de los modelos y de sus métricas (MLflow, MinIO y Postgres).
+  \item \textbf{Orquestación} del flujo semanal (Airflow).
+  \item \textbf{Despliegue} de cada modelo nuevo sin parar el servicio.
+  \item \textbf{Servicio} del modelo a través de una API (FastAPI).
+  \item \textbf{Monitorización} del error y de la deriva de los datos, con reentrenamiento automático cuando
+        se superan unos umbrales (Grafana y Evidently).
+  \item \textbf{CI/CD} del código (GitHub Actions).
+\end{enumerate}
+
+\clave{\textbf{Enfoque.} El trabajo no busca el mejor modelo posible ni competir en el reto VN2. Busca un
+sistema \emph{que se mantenga solo y que se pueda auditar}: que cada decisión (reentrenar, promocionar un
+modelo, proponer un pedido) quede registrada, medida y justificada en euros.}
+
+% ============================================================== 2. DATOS
+\section{Datos}
+
+\subsection{Elección del conjunto de datos}
+Se valoraron tres conjuntos públicos de demanda minorista:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Conjunto} & \textbf{Datos} & \textbf{Valoración} \\
+\midrule
+M5 (Walmart) & 2011--2016, diario, 30\,490 series & Muy conocido, pero sin inventario: solo permite prever ventas, no decidir pedidos. Además es pesado para un portátil de 8~GB. \\
+VN1 & 2020--2023, semanal & Más actual, pero de nuevo sin información de stock. \\
+\textbf{VN2} & 2021--2024, semanal, 599 series & \textbf{Incluye stock}, costes reales del problema y un simulador oficial. Permite medir el resultado en euros. Licencia CC~BY~4.0. \\
+\bottomrule
+\end{tabularx}
+\caption{Conjuntos de datos considerados.}
+\end{table}
+
+Se eligió \textbf{VN2}~\cite{vn2}: es el único que convierte el proyecto en un problema de gestión (cuánto
+pedir y cuánto cuesta equivocarse) y no solo de previsión. Además es ligero, así que todo el sistema cabe en
+el portátil.
+
+\subsection{Descripción}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lr}
+\toprule
+Combinaciones tienda $\times$ producto (series) & 599 \\
+Tiendas / productos & 67 / 297 \\
+Semanas & 165 (12-04-2021 a 03-06-2024) \\
+Semanas con 0 ventas & 38,7~\% \\
+Series con más de la mitad de semanas sin ventas & 26,5~\% \\
+Ventas medianas por serie & 1,17 uds./semana \\
+Semanas sin stock (hasta 08-04-2024) & 4,6~\% \\
+\bottomrule
+\end{tabular}
+\caption{Resumen de los datos de VN2.}
+\end{table}
+
+Además de las ventas, VN2 incluye la jerarquía de producto (grupo de departamento, departamento, división,
+grupo de producto) y de tienda (formato), y un indicador semanal de si el producto estaba en stock.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig/ventas_semanales.pdf}
+\caption{Ventas totales por semana y porcentaje de series sin stock. Los picos de noviembre y diciembre
+corresponden a la temporada alta. Las roturas de stock son mucho más frecuentes en 2021--2022 que después.}
+\label{fig:ventas}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig/series.pdf}
+\caption{La mayoría de las series venden alrededor de una unidad por semana y muchas tienen semanas sin
+ventas: es \emph{demanda intermitente}, el caso más difícil de prever.}
+\label{fig:series}
+\end{figure}
+
+\subsection{Demanda censurada}
+Cuando una tienda se queda sin stock, vende cero aunque hubiera clientes. Esas ventas \textbf{no son la
+demanda}, solo un límite inferior. Tratarlas como demanda cero enseñaría al modelo que esos productos se
+venden menos de lo que se venden, y el sistema pediría aún menos: un círculo vicioso.
+
+\textbf{Decisión:} en las semanas sin stock la demanda se marca como desconocida. Se excluye del objetivo de
+entrenamiento y de las métricas, y se usa como variable la proporción reciente de semanas sin stock. Esto
+importa especialmente porque las roturas pasan del 8,0~\% de las semanas en 2021 al 2,4~\% en 2023
+(figura~\ref{fig:ventas}): un modelo que confundiera rotura con falta de demanda se equivocaría de forma
+sistemática al cambiar esa proporción.
+
+Dos ajustes más de limpieza: se eliminan las semanas anteriores a la primera venta de cada serie (el
+producto aún no existía) y, tras el 08-04-2024, el indicador de stock del reto deja de ser fiable, por lo que
+se trata como desconocido.
+
+% ============================================================== 3. PLANTEAMIENTO
+\section{Planteamiento del problema}
+
+\subsection{Reglas del reto}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=2.3cm, every node/.style={font=\small}]
+  \foreach \i/\lab in {0/{Semana $k$},1/{Semana $k{+}1$},2/{Semana $k{+}2$},3/{Semana $k{+}3$},4/{Semana $k{+}4$}} {
+    \draw[gris] (\i,0) rectangle (\i+1,0.7);
+    \node at (\i+0.5,0.35) {\lab};
+  }
+  \fill[naranja!25] (2,0) rectangle (5,0.7);
+  \foreach \i/\lab in {2/{Semana $k{+}2$},3/{Semana $k{+}3$},4/{Semana $k{+}4$}} \node at (\i+0.5,0.35) {\lab};
+  \draw[-{Latex}, thick, azul] (-0.6,1.25) node[left, align=right] {lunes de $k$:\\ se decide el pedido} -| (0,0.75);
+  \draw[-{Latex}, thick, verde] (0.15,0.8) to[bend left=30] node[above] {llega 2 semanas después} (2,0.75);
+  \draw[decorate, decoration={brace, mirror, amplitude=5pt}, thick] (2,-0.1) -- (5,-0.1)
+     node[midway, below=6pt, align=center] {el pedido debe cubrir hasta que llegue el siguiente:\\ \textbf{horizonte de 3 semanas}};
+  \draw[decorate, decoration={brace, mirror, amplitude=5pt}, thick, gris] (0,-0.1) -- (2,-0.1)
+     node[midway, below=6pt, align=center, gris, text width=4cm] {se vende con lo que ya hay\\ o está en camino};
+\end{tikzpicture}
+\caption{Calendario de un pedido. Lo que se pide el lunes de la semana \(k\) llega al empezar la semana
+\(k+2\), y el siguiente pedido llegará una semana después.}
+\label{fig:calendario}
+\end{figure}
+
+Las reglas del reto~\cite{vn2} son las de un negocio real con revisión semanal:
+\begin{itemize}
+  \item Se vende lo que se puede: \(\text{ventas} = \min(\text{stock inicial},\ \text{demanda})\). La demanda
+        no servida se pierde (no hay pedidos pendientes).
+  \item Coste semanal \(= 1\cdot\text{ventas perdidas} + 0{,}2\cdot\text{stock al final de la semana}\).
+\end{itemize}
+
+\subsection{De la previsión a la decisión: el ratio crítico}
+Si el nivel de stock se sube una unidad, esa unidad se venderá si la demanda la supera (se ahorra 1~€ de
+venta perdida) y sobrará si no (cuesta 0,20~€). El nivel óptimo es aquel en el que ambos efectos se
+compensan, que es el resultado clásico del \emph{problema del vendedor de periódicos}:
+\begin{equation}
+  P(\text{demanda} \le S^{*}) \;=\; \frac{c_{\text{rotura}}}{c_{\text{rotura}} + c_{\text{stock}}}
+  \;=\; \frac{1}{1 + 0{,}2} \;\approx\; 0{,}83 .
+\end{equation}
+
+\clave{\textbf{Decisión clave.} El nivel objetivo \(S\) no es la previsión media, sino el \textbf{percentil 0,83}
+de la demanda de las próximas 3 semanas. Por eso se entrena un modelo de \emph{regresión cuantílica}: la
+regresión clásica estima la media, y con demanda intermitente y asimétrica la media queda por debajo del
+nivel que minimiza el coste.}
+
+La política resultante es de tipo \emph{order-up-to}:
+\begin{equation}
+  \text{pedido}_k = \max\!\bigl(0,\; S_k - \underbrace{(\text{stock} + \text{en camino})}_{\text{posición de inventario}}\bigr).
+\end{equation}
+
+\subsection{Partición temporal}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.075cm, every node/.style={font=\small}]
+  \fill[azul!25] (0,0) rectangle (90,0.8);      \node at (45,0.4) {Entrenamiento (semanas 1--90)};
+  \fill[azul!50] (79,0) rectangle (90,0.8);
+  \fill[naranja!30] (90,0) rectangle (157,0.8);
+  \foreach \i in {0,...,16} \draw[white, thick] ({90+4*\i},0) -- ({90+4*\i},0.8);
+  \node at (123.5,0.4) {17 lotes de 4 semanas};
+  \fill[gris!25] (157,0) rectangle (165,0.8);   \node[font=\scriptsize] at (161,0.4) {VN2};
+  \draw[decorate, decoration={brace, amplitude=4pt}] (79,0.9) -- (90,0.9) node[midway, above=4pt] {validación};
+  \node[below, font=\scriptsize] at (0,0) {04/2021};
+  \node[below, font=\scriptsize] at (90,0) {01/2023};
+  \node[below, font=\scriptsize] at (157,0) {04/2024};
+\end{tikzpicture}
+\caption{Uso de las 165 semanas. El modelo inicial se entrena con datos hasta el 26-12-2022 y se valida en 3
+ventanas de 4 semanas al final de 2022. Las siguientes 67 semanas se reproducen como si fueran producción. Las
+últimas 8 son las rondas oficiales del reto y no se usan.}
+\label{fig:particion}
+\end{figure}
+
+\textbf{Decisión:} no hay un conjunto de test final. El entregable no es un error medido una vez, sino un
+modelo que se mantiene en producción; lo que se evalúa es cómo se comporta lote a lote durante 17 lotes
+(desde enero de 2023 hasta abril de 2024).
+
+% ============================================================== 4. MODELO
+\section{Modelo}
+
+\subsection{Variables}
+Todas las variables se calculan por serie y \textbf{solo con datos de hace 3 semanas o más}: con 2 semanas de
+plazo de entrega, la última semana conocida al decidir el pedido de la semana \(k+2\) es la \(k-1\), y el
+modelo prevé las semanas \(k\) a \(k+2\). Usar un retardo menor sería una fuga de información: el modelo
+parecería mejor en el laboratorio que en producción. Un test automático lo comprueba (sección~\ref{sec:cicd}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Grupo} & \textbf{Variables} \\
+\midrule
+Historia reciente & Retardos de 3, 4, 5, 8, 13 y 52 semanas; medias móviles de 4, 8, 13 y 26 semanas; desviación de 8 semanas \\
+Intermitencia y stock & Proporción de semanas sin ventas y sin stock en las últimas 13; antigüedad de la serie \\
+Calendario & Semana del año, mes, festivos \\
+Jerarquía & Grupo de departamento, departamento, división, grupo de producto, formato de tienda \\
+Prophet & Previsión relativa del grupo, componente anual y crecimiento de la tendencia \\
+\bottomrule
+\end{tabularx}
+\caption{Variables del modelo. Los identificadores de tienda y producto se excluyen: no mejoraban la
+validación y favorecían que el modelo memorizara series concretas.}
+\end{table}
+
+\subsection{Arquitectura híbrida Prophet + XGBoost}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[every node/.style={font=\small},
+    caja/.style={draw, rounded corners, align=center, minimum height=1cm, fill=#1!12}, caja/.default=gris,
+    flecha/.style={-{Latex}}]
+  \node[caja] (datos) at (0,0) {Ventas\\ por serie};
+  \node[caja=azul] (agg) at (3.0,0.9) {Demanda agregada\\ por grupo (6)};
+  \node[caja] (vars) at (3.0,-0.9) {Variables\\ con retardo $\ge 3$};
+  \node[caja=azul] (prophet) at (6.4,0.9) {Prophet: tendencia\\ y estacionalidad};
+  \node[caja] (mat) at (9.1,0) {Matriz de\\ variables};
+  \node[caja=naranja] (xgb) at (12.5,0.9) {XGBoost Tweedie:\\ \textbf{demanda media}};
+  \node[caja=verde] (q) at (12.5,-0.9) {XGBoost cuantílico:\\ \textbf{percentil 0,83 a 3 sem.}};
+  \node[caja] (ped) at (12.5,-2.5) {Pedido $= S -$ posición};
+  \draw[flecha] (datos) |- (agg);  \draw[flecha] (datos) |- (vars);
+  \draw[flecha] (agg) -- (prophet);
+  \draw[flecha] (prophet) -| (mat);  \draw[flecha] (vars) -| (mat);
+  \draw[flecha] (mat.east) -- (xgb.west);  \draw[flecha] (mat.east) -- (q.west);
+  \draw[flecha] (q) -- node[right, font=\scriptsize] {nivel objetivo $S$} (ped);
+\end{tikzpicture}
+\caption{Estructura del modelo. Los componentes de Prophet entran como variables en los dos XGBoost.}
+\end{figure}
+
+Las decisiones y sus motivos:
+\begin{itemize}
+  \item \textbf{¿Por qué no una red recurrente?} Con 599 series cortas (165 semanas) e intermitentes, una RNN
+        tiene pocos datos por serie y es más difícil de reentrenar y depurar automáticamente. Los modelos de
+        árboles sobre variables tabulares son el estándar en competiciones de demanda minorista como M5, y se
+        entrenan en segundos, algo clave cuando el sistema se reentrena solo.
+  \item \textbf{¿Por qué Prophet?} XGBoost no extrapola tendencias y aprende mal la estacionalidad anual con
+        poco más de un año de historia por serie. Prophet, ajustado sobre la demanda agregada de cada grupo
+        de departamento (mucho menos ruidosa que una serie individual), aporta esa estructura. Es el enfoque
+        de Elorza et al.~\cite{elorza2026,elorza2024}, que lo aplicaron a la demanda de productos perecederos
+        de una cadena minorista europea con mejores resultados que los modelos clásicos.
+  \item \textbf{¿Por qué Tweedie?} La distribución de Tweedie modela bien datos con muchos ceros y una cola
+        larga, como la demanda intermitente.
+  \item \textbf{¿Por qué un segundo modelo para el pedido?} El pedido necesita un percentil de la demanda
+        \emph{acumulada} de 3 semanas, no la media de cada semana. Se entrena directamente con ese objetivo y
+        con pérdida cuantílica (\(\alpha = 0{,}833\)).
+\end{itemize}
+
+\subsection{Validación}
+Se compararon cuatro modelos en las 3 ventanas de validación de octubre a diciembre de 2022. El WAPE (error
+absoluto total dividido entre la demanda total) se calcula solo en las semanas con stock, por la censura.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{3}{c}{\textbf{WAPE por ventana}} & \\
+\cmidrule(lr){2-4}
+\textbf{Modelo} & 10/10 & 07/11 & 05/12 & \textbf{Media} \\
+\midrule
+Media móvil 4 semanas & 0,572 & 0,610 & 0,615 & 0,599 \\
+Media móvil 13 semanas & 0,555 & \textbf{0,603} & 0,577 & \textbf{0,578} \\
+XGBoost & \textbf{0,526} & 0,659 & 0,555 & 0,580 \\
+Híbrido Prophet + XGBoost & 0,579 & 0,663 & \textbf{0,553} & 0,598 \\
+\bottomrule
+\end{tabular}
+\caption{Error en validación. Sesgo medio: \(-19\,\%\) la media de 13 semanas, \(-10\,\%\) los dos XGBoost.}
+\label{tab:validacion}
+\end{table}
+
+\clave{\textbf{Lectura honesta.} En validación \textbf{ningún modelo domina}: la media móvil de 13 semanas tiene
+el menor WAPE medio y el híbrido el mayor, aunque las diferencias son pequeñas y cambian de una ventana a
+otra (el híbrido gana en diciembre y pierde en noviembre, con el pico de la temporada alta). Con demanda tan
+intermitente, los métodos sencillos son difíciles de batir, un resultado conocido en la literatura de
+previsión minorista. Se mantuvo el híbrido por dos razones: subestima la demanda la mitad que la media móvil
+(un sesgo del \(-10\,\%\) frente al \(-19\,\%\)), y en reposición subestimar significa pedir de menos y
+perder ventas; y es la arquitectura que puede mejorar con más historia, mientras que una media móvil no
+aprende. Además, con menos de dos años de datos de entrenamiento, la estacionalidad anual de Prophet está
+poco identificada, y Prophet lo advierte. Ambas cosas se retoman en las conclusiones.}
+
+% ============================================================== 5. ARQUITECTURA
+\section{Arquitectura MLOps}
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[every node/.style={font=\small},
+    srv/.style={draw, rounded corners, align=center, minimum width=2.4cm, minimum height=0.95cm, fill=#1!12},
+    srv/.default=gris, flecha/.style={-{Latex}, thick}]
+  \node[srv=azul] (ing) at (0,0) {vn2\_ingesta};
+  \node[srv=azul] (mon) at (3.9,0) {vn2\_monitorizacion};
+  \node[srv=azul] (ent) at (7.8,0) {vn2\_entrenamiento};
+  \node[srv=azul] (des) at (11.7,0) {vn2\_despliegue};
+  \draw[flecha] (ing) -- (mon);
+  \draw[flecha] (mon) -- (ent);
+  \draw[flecha] (ent) -- (des);
+  \begin{scope}[on background layer]
+    \node[draw=azul, dashed, rounded corners, fit=(ing)(des), inner sep=8pt, label={[azul]above:\textbf{Airflow}}] {};
+  \end{scope}
+  \node[srv=verde] (pg) at (1.9,-2.2) {Postgres\\ monitorización};
+  \node[srv=naranja] (mlf) at (9.7,-2.2) {MLflow\\ registro};
+  \node[srv=naranja] (minio) at (13.1,-2.2) {MinIO\\ artefactos};
+  \node[srv=rojo] (graf) at (1.9,-4.0) {Grafana};
+  \node[srv=rojo] (api) at (9.7,-4.0) {FastAPI};
+  \node[srv=rojo] (st) at (13.1,-4.0) {Streamlit};
+  \node[srv] (usr1) at (-1.4,-4.0) {Analista};
+  \node[srv] (usr2) at (13.1,-5.9) {Tienda};
+  \draw[flecha] (ing) -- (pg);  \draw[flecha] (mon) -- (pg);
+  \draw[flecha] (ent) -- (mlf);
+  \draw[flecha] (des) -- node[right, font=\scriptsize] {@champion} (mlf);
+  \draw[flecha, <->] (mlf) -- (minio);
+  \draw[flecha] (mlf) -- (api);
+  \draw[flecha] (des.east) -- ++(1.9,0) |- node[pos=0.2, right, font=\scriptsize] {/reload} (9.7,-4.95) -- (api.south);
+  \draw[flecha] (pg) -- (graf);
+  \draw[flecha] (api) -- (st);
+  \draw[flecha] (graf) -- (usr1);
+  \draw[flecha] (st) -- (usr2);
+  \draw[flecha, gris] (api.west) -- node[above, sloped, font=\scriptsize, gris] {registro de peticiones} (pg.east);
+\end{tikzpicture}}
+\caption{Arquitectura del sistema. Cada DAG lanza el siguiente solo si hace falta: el entrenamiento, si hay una
+alerta; el despliegue, si el modelo nuevo gana. Todos los servicios corren en contenedores con Docker Compose.}
+\label{fig:arquitectura}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Función} & \textbf{Herramienta} & \textbf{Por qué} \\
+\midrule
+Infraestructura & Docker Compose & Un solo fichero levanta todo; reproducible en cualquier máquina. \\
+Registro de modelos & MLflow 3.18 & Versiones, métricas y \emph{alias} (\texttt{@champion}, \texttt{@frozen}) para desacoplar \enquote{qué modelo está en producción} del número de versión. \\
+Data lake & MinIO & Almacén de objetos compatible con S3 para los artefactos de MLflow. Lo mismo que se usaría en la nube. \\
+Data warehouse & Postgres 17 & Una instancia con bases separadas para Airflow, MLflow, monitorización y Grafana, cada una con su usuario. \\
+Orquestación & Airflow 3.4 & Programación por lotes, reintentos, dependencias entre flujos e historial auditable. \\
+Servicio & FastAPI & API documentada automáticamente y validación de entradas. \\
+Monitorización & Evidently + Grafana & Evidently calcula la deriva; Grafana muestra la evolución lote a lote. \\
+Interfaz & Streamlit & Una aplicación para quien hace los pedidos, sin escribir HTML. \\
+CI/CD & GitHub Actions & Integrado con el repositorio. \\
+\bottomrule
+\end{tabularx}
+\caption{Pila tecnológica.}
+\end{table}
+
+\textbf{Restricción de recursos.} Todo el sistema corre en un portátil con 8~GB de RAM, de los que Docker
+puede usar 6. Esto condicionó varias decisiones: VN2 en lugar de M5, una única instancia de Postgres, Airflow
+en modo \emph{standalone} con un solo proceso de cada tipo y un máximo de 4 tareas a la vez, y un modelo que
+se entrena en segundos.
+
+% ============================================================== 6. FASES
+\section{Implementación por fases}
+
+\subsection{Fases 1 y 2: entrenamiento y registro}
+El modelo inicial se entrena con datos hasta el 26-12-2022 y se registra en MLflow con dos alias:
+\begin{itemize}
+  \item \texttt{@champion}: el modelo en producción. Cambia cada vez que un modelo nuevo gana.
+  \item \texttt{@frozen}: el mismo modelo inicial, que nunca se reentrena. Es el \emph{grupo de control}: sin él
+        no se podría saber si reentrenar sirve de algo.
+\end{itemize}
+
+El modelo se guarda como un único objeto de MLflow (\emph{pyfunc}) que contiene los dos XGBoost, los
+componentes de Prophet y el código de las variables. Así, quien lo carga (la API, Airflow) no necesita saber
+cómo está construido: le pasa los datos y pide la media o el percentil.
+
+\textbf{Lección aprendida.} La primera versión guardaba dentro del modelo un \emph{DataFrame} de pandas
+serializado. Al cargarlo en Airflow, con otra versión de pandas y de Python, fallaba. Se rediseñó para que el
+objeto no guarde estado de pandas (solo ficheros JSON y CSV) y se fijó la misma versión de Python 3.11 en
+todas las imágenes.
+
+\subsection{Fase 3: orquestación}
+El flujo se divide en 4 DAGs encadenados (figura~\ref{fig:arquitectura}). Solo el de ingesta tiene
+calendario: un lote cada 4 semanas desde el 02-01-2023. Al activarlo, Airflow ejecuta los 17 lotes
+pendientes en orden (\emph{catchup}), uno detrás de otro.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{DAG} & \textbf{Qué hace} \\
+\midrule
+vn2\_ingesta & Registra las ventas reales del lote y las previsiones del champion y del congelado. Lanza la monitorización. \\
+vn2\_monitorizacion & Calcula el error, la deriva y los costes de los pedidos. Decide si hay que reentrenar. \\
+vn2\_entrenamiento & Entrena un challenger y lo enfrenta al champion. \\
+vn2\_despliegue & Reentrena al ganador con el lote completo, lo registra como \texttt{@champion} y pide a la API que lo cargue. \\
+\bottomrule
+\end{tabularx}
+\caption{DAGs de Airflow.}
+\end{table}
+
+Decisiones de diseño:
+\begin{itemize}
+  \item \textbf{4 DAGs en lugar de uno.} Cada uno tiene una responsabilidad y su propio historial: se puede ver
+        de un vistazo en qué lotes hubo reentrenamiento, y relanzar solo una parte.
+  \item \textbf{Tareas idempotentes.} Repetir un lote borra y reescribe sus datos: un reintento nunca duplica
+        filas.
+  \item \textbf{Esperas diferidas.} Cada DAG espera a que termine el siguiente sin ocupar un hueco de
+        ejecución (\emph{deferrable}). La primera versión los ocupaba y, con poco paralelismo, la cadena se
+        bloqueaba a sí misma.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\captura[0.95\linewidth]{airflow.png}{Vista de \texttt{vn2\_ingesta}}
+\caption{El DAG \texttt{vn2\_ingesta} en Airflow: las últimas ejecuciones (una por lote), todas correctas, y su
+duración, entre medio minuto y dos minutos por lote.}
+\end{figure}
+
+\subsection{Fase 6: monitorización y reentrenamiento}
+En cada lote se comprueban, en este orden:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l X l}
+\toprule
+\textbf{Comprobación} & \textbf{Regla} & \textbf{Decisión} \\
+\midrule
+1. Calidad de los datos & Faltan semanas o más del 2~\% de filas, ventas nulas o negativas, o stock desconocido & alerta, \emph{no} se entrena \\
+2. Rendimiento & WAPE del lote \(>\) 1,10 \(\times\) WAPE de referencia del champion & reentrenar \\
+3. Deriva & Al menos el 30~\% de las variables vigiladas derivan & reentrenar \\
+-- & En otro caso & seguir \\
+\bottomrule
+\end{tabularx}
+\caption{Reglas de decisión, en orden de prioridad.}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{La calidad es una puerta.} Con datos rotos, el error y la deriva no significan nada y
+        reentrenar empeoraría el modelo.
+  \item \textbf{Deriva.} Evidently compara, con la distancia de Jensen-Shannon (umbral 0,10), la distribución
+        de 5 variables en el lote con la de las 52 semanas anteriores al entrenamiento del champion: las medias
+        móviles de 4 y 13 semanas, la proporción de semanas sin ventas y sin stock, y la previsión relativa de
+        Prophet. Se eligieron variables interpretables para el negocio: si derivan, ha cambiado el nivel de
+        ventas, la intermitencia o la disponibilidad de stock.
+  \item \textbf{El WAPE de referencia} es el que el champion obtuvo al ganar (en validación, para el modelo
+        inicial). El margen del 10~\% evita reentrenar por el ruido normal entre lotes.
+\end{itemize}
+
+\textbf{El duelo.} Reentrenar no garantiza mejorar. Por eso el challenger se entrena con todos los datos
+\emph{menos} las 2 últimas semanas del lote, y ambos modelos se evalúan en esas 2 semanas, que ninguno ha
+visto. Solo si el challenger mejora el WAPE al menos un 1~\%, se reentrena con el lote completo y pasa a ser
+\texttt{@champion}. Si no, el champion sigue y el evento queda registrado.
+
+\subsection{Fases 4 y 5: despliegue y servicio}
+La API carga el modelo \texttt{@champion} al arrancar y lo recarga cuando el DAG de despliegue llama a
+\texttt{/reload}: \textbf{el modelo cambia sin parar el servicio}. Las variables se calculan con el mismo
+código que en el entrenamiento, para evitar diferencias entre entrenamiento y producción
+(\emph{training-serving skew}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Método} & \textbf{Ruta} & \textbf{Uso} \\
+\midrule
+GET & /health & Estado, versión del modelo y fecha de sus datos. \\
+POST & /reload & Recarga \texttt{@champion} (lo llama Airflow). \\
+GET & /series & Tiendas y productos disponibles. \\
+GET & /forecast & Demanda media prevista de una serie, semana a semana. \\
+POST & /order & Pedido sugerido de una serie, dado su stock. \\
+POST & /orders & Pedido sugerido de muchas series a la vez. \\
+GET & /history & Ventas históricas de una serie, con las roturas. \\
+\bottomrule
+\end{tabularx}
+\caption{Endpoints de la API. Cada respuesta queda registrada en Postgres con la versión del modelo que la
+generó.}
+\end{table}
+
+\textbf{La regla de pedido vive en un solo sitio}, la API. El frontend no la recalcula: si cambia la
+política, cambia en un único lugar.
+
+\subsection{Frontend}
+La aplicación de Streamlit está pensada para \emph{quien hace los pedidos}, no para quien vigila el modelo
+(para eso está Grafana). Tiene tres páginas:
+\begin{enumerate}
+  \item \textbf{Pedido de una referencia}: con el stock y lo que está en camino, devuelve las unidades a pedir y
+        explica el nivel objetivo en términos de negocio.
+  \item \textbf{Pedido semanal}: las 599 referencias ordenadas por \textbf{riesgo de rotura} y descargables. El
+        riesgo se mide como cobertura (semanas que aguanta el stock al ritmo previsto): por debajo de 2
+        semanas, el pedido de hoy ya llega tarde y hace falta otra medida (un envío urgente, mover stock).
+  \item \textbf{Previsión}: ventas reales frente a previsión, marcando las semanas sin stock.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\captura[0.48\linewidth]{streamlit_pedido.png}{Página \enquote{Pedido de una referencia}}\hfill
+\captura[0.48\linewidth]{streamlit_semanal.png}{Página \enquote{Pedido semanal}}
+\caption{Interfaz para las tiendas.}
+\end{figure}
+
+\subsection{Fase 7: CI/CD}\label{sec:cicd}
+\clave{\textbf{GitHub Actions despliega el código; Airflow reentrena y despliega el modelo.} Son dos ciclos
+distintos: el del código cambia cuando cambia el software, y el del modelo, cuando cambian los datos.}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.45cm, every node/.style={font=\small},
+    paso/.style={draw, rounded corners, align=center, minimum height=0.9cm, fill=#1!12}, flecha/.style={-{Latex}, thick}]
+  \node[paso=gris] (push) {push /\\ pull request};
+  \node[paso=azul, right=of push] (lint) {Lint\\ (ruff)};
+  \node[paso=azul, right=of lint] (test) {Tests\\ (pytest)};
+  \node[paso=azul, right=of test] (build) {Construir\\ imágenes};
+  \node[paso=naranja, right=0.9cm of build] (pull) {Actualizar\\ código};
+  \node[paso=naranja, right=of pull] (up) {Reconstruir y\\ reiniciar};
+  \node[paso=naranja, right=of up] (smoke) {Prueba\\ de humo};
+  \foreach \a/\b in {push/lint, lint/test, test/build, build/pull, pull/up, up/smoke} \draw[flecha] (\a) -- (\b);
+  \begin{scope}[on background layer]
+    \node[draw=azul, dashed, rounded corners, fit=(lint)(build), inner sep=5pt, label={[azul]above:CI · máquinas de GitHub}] {};
+    \node[draw=naranja, dashed, rounded corners, fit=(pull)(smoke), inner sep=5pt, label={[naranja]above:CD · runner en el portátil (solo \texttt{main})}] {};
+  \end{scope}
+\end{tikzpicture}
+\caption{Flujo de CI/CD.}
+\end{figure}
+
+Los tests no comprueban solo que el código se ejecute, sino las propiedades que más importan del sistema:
+\begin{itemize}
+  \item El simulador de costes reproduce \textbf{exactamente} los 4\,334,0~€ del benchmark oficial de VN2.
+  \item \textbf{No hay fuga de información}: una venta absurda en la semana \(w\) no cambia ninguna variable
+        hasta la semana \(w+3\).
+  \item Las reglas de decisión, los 17 lotes y el WAPE con demanda desconocida.
+  \item La API, con un modelo simulado: pedidos, validación de entradas y error si no hay modelo.
+  \item Los DAGs se cargan sin errores y recorren exactamente los 17 lotes.
+\end{itemize}
+
+Como no hay un servidor, la CD usa un \emph{runner self-hosted}: un programa en el portátil que recoge los
+trabajos de GitHub y despliega en local.
+
+\textbf{Lección aprendida.} El primer despliegue del frontend dio la prueba de humo por buena mientras la
+API seguía ejecutando el código antiguo: su imagen no había cambiado (el código se monta como volumen) y
+Docker Compose no recreó el contenedor. Desde entonces la CD reinicia siempre la API y el frontend. Es un
+recordatorio de que \emph{una prueba de salud que solo comprueba que el servicio responde no comprueba que
+responda lo correcto}.
+
+\begin{figure}[H]
+\centering
+\captura[0.9\linewidth]{github_actions.png}{GitHub Actions}
+\caption{Ejecuciones del flujo de CI/CD en GitHub Actions. La tercera es la corrección que reinicia la API y el
+frontend tras cada despliegue.}
+\end{figure}
+
+% ============================================================== 7. RESULTADOS
+\section{Resultados}
+
+\subsection{Precisión}
+\begin{figure}[H]
+\centering
+\figura{wape_lotes.pdf}{WAPE por lote: sistema frente a congelado, con las promociones}
+\caption{Error por lote del sistema con reentrenamiento y del modelo congelado. Las líneas verticales marcan
+los lotes en que se promocionó un modelo nuevo.}
+\label{fig:wape}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+& \textbf{Sistema} & \textbf{Congelado} \\
+\midrule
+WAPE medio & \textbf{\wapeSis} & \wapeCong \\
+Lotes en que es mejor & \lotesGanados{} de 17 & -- \\
+Reentrenamientos lanzados & \reentrenos & -- \\
+Modelos promocionados & \promociones & -- \\
+\bottomrule
+\end{tabular}
+\caption{Resumen de la producción simulada (17 lotes, enero de 2023 a abril de 2024).}
+\end{table}
+
+\subsection{Coste}
+El coste se calcula con un simulador propio que aplica las reglas del reto y que reproduce al céntimo el
+resultado oficial del benchmark. Se comparan tres políticas con la misma regla de pedido:
+\textbf{sistema} (percentil 0,83 del champion de cada momento), \textbf{congelado} (el del modelo inicial)
+y \textbf{benchmark} (la regla de referencia de VN2: media móvil de 13 semanas con factor estacional y
+cobertura de 4 semanas).
+
+\begin{figure}[H]
+\centering
+\figura{costes.pdf}{Coste acumulado de las tres políticas}
+\caption{Coste acumulado de reposición de las tres políticas.}
+\label{fig:costes}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Política} & \textbf{Coste total} & \textbf{Ventas perdidas} & \textbf{Coste de stock} & \textbf{Nivel de servicio} \\
+\midrule
+\filaCostes
+\bottomrule
+\end{tabular}
+\caption{Coste de reposición en los 17 lotes (las dos primeras semanas de arranque no se cuentan). Las ventas
+perdidas cuestan 1~€ por unidad. El nivel de servicio es la proporción de la demanda que se sirvió.}
+\label{tab:costes}
+\end{table}
+
+\clave{\textbf{Resultado principal.} Reentrenar compensa: el sistema ahorra \ahorroCong{} frente al modelo
+congelado. Frente al benchmark de VN2, la historia tiene dos partes (figura~\ref{fig:difbench}): \textbf{hasta
+diciembre de 2023 el sistema es \ganaBench{} más barato}, pero \textbf{de enero a abril de 2024 pierde
+\pierdeBench{}}, y en el total el benchmark acaba siendo \difBench{} más barato.}
+
+\begin{figure}[H]
+\centering
+\figura{dif_benchmark.pdf}{Diferencia de coste sistema - benchmark por lote}
+\caption{Diferencia de coste entre el sistema y el benchmark en cada lote. En verde, los lotes en que el
+sistema es más barato. Los cuatro últimos (2024) se llevan toda la ventaja acumulada.}
+\label{fig:difbench}
+\end{figure}
+
+\textbf{¿Qué pasa en 2024?} No es un problema de precisión: el WAPE del sistema en esos lotes es normal y
+mejor que el del congelado. Es un problema de \textbf{exceso de stock después del pico de Navidad}. En los
+cuatro lotes de 2024 el sistema acumula \excesoStock{} más de coste de stock que el benchmark, mientras que sus
+ventas perdidas son parecidas. La explicación más probable está en el diseño: el nivel objetivo se calcula con ventas de hace 3
+semanas o más, así que en enero todavía \enquote{ve} la demanda de diciembre y pide para una temporada alta
+que ya ha terminado. El benchmark usa las ventas de la semana anterior y se adapta antes. El congelado sufre lo
+mismo, lo que confirma que es estructural y no un mal modelo concreto.
+
+Las alarmas no sirven aquí porque \textbf{vigilan la precisión y la deriva, pero no el coste}. En el lote 15
+salta la alarma de error y se promociona un modelo más preciso, pero el exceso de stock sigue: un modelo puede
+mejorar su error y aun así pedir demasiado.
+
+Por el contrario, el sistema sirve más demanda (un nivel de servicio del \servSis{} frente al \servBench{} del
+benchmark): durante la temporada alta, cuando quedarse sin stock es más caro, el sistema protege mejor las
+ventas, y esa es la razón de que vaya por delante hasta diciembre.
+
+\subsection{Monitorización en Grafana}
+\begin{figure}[H]
+\centering
+\captura{grafana.png}{Panel de Grafana}
+\caption{Panel de Grafana: estado del modelo en producción, error por lote frente al modelo congelado (con
+las promociones marcadas), deriva, roturas de stock, sesgo y costes.}
+\end{figure}
+
+% ============================================================== 8. PROBLEMAS
+\section{Problemas encontrados}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{X X X}
+\toprule
+\textbf{Problema} & \textbf{Causa} & \textbf{Solución} \\
+\midrule
+El modelo no cargaba en Airflow & Guardaba objetos de pandas; Airflow usaba otra versión de pandas y de Python & Modelo sin estado de pandas; Python 3.11 en todas las imágenes \\
+Evidently fallaba & Incompatible con pandas 3 & Entorno propio con pandas \(<3\) y versión de Evidently fijada \\
+La cadena de DAGs se bloqueaba & Cada DAG ocupaba un hueco esperando al siguiente & Esperas diferidas y paralelismo de 4 \\
+Descargas de artefactos cortadas & MinIO bajo presión de memoria & Caché local del modelo, reintentos \\
+Los 4 primeros lotes fallaron & La API aún no existía cuando el despliegue la llamaba & Si la API no está, aviso en lugar de error \\
+Frontend con 404 y 405 & La API seguía con el código antiguo tras desplegar & La CD reinicia la API y el frontend \\
+\bottomrule
+\end{tabularx}
+\caption{Principales problemas y su solución.}
+\end{table}
+
+% ============================================================== 9. CONCLUSIONES
+\section{Conclusiones}
+
+\begin{enumerate}
+  \item \textbf{El ciclo completo de MLOps funciona sin intervención}: durante 17 lotes, el sistema ha
+        detectado degradación, entrenado modelos nuevos, descartado los que no mejoraban, promocionado los que
+        sí y actualizado la API sin pararla. Cada decisión queda registrada en MLflow, Postgres y Airflow.
+  \item \textbf{Reentrenar aporta valor medible}: frente al mismo modelo sin reentrenar, el sistema es más
+        preciso en \lotesGanados{} de 17 lotes y ahorra \ahorroCong{} en costes.
+  \item \textbf{Un modelo más complejo no garantiza mejores decisiones.} Ya en validación la media móvil era
+        tan precisa como el híbrido, y en producción una regla sencilla bien calibrada acaba siendo \difBench{}
+        más barata. El trabajo lo muestra en lugar de esconderlo: es justo lo que un sistema en producción
+        debe ser capaz de detectar, y por eso necesita una referencia sencilla contra la que compararse.
+  \item \textbf{Hay que monitorizar lo que cuesta dinero, no solo lo que es fácil de medir.} El fallo del
+        sistema en 2024 fue un exceso de stock con un error normal, y ninguna alarma vigilaba el coste.
+  \item \textbf{Una decisión de negocio cambia el modelo.} El ratio crítico de 0,83 sale directamente de los
+        costes; si los costes cambian, cambia el percentil, no el modelo de demanda.
+\end{enumerate}
+
+\subsection*{Trabajo futuro}
+\begin{itemize}
+  \item \textbf{Alarmas de coste}, además de las de error y deriva: comparar el coste de cada lote con el
+        del benchmark. Se habría detectado el sobrepedido de enero de 2024.
+  \item \textbf{Comparar siempre contra el benchmark en producción}: que un challenger tenga que batir también
+        a la regla sencilla para promocionarse.
+  \item \textbf{Nivel objetivo con información más reciente} (retardo de 1 semana), como el benchmark, para
+        reaccionar antes al final de la temporada alta.
+  \item \textbf{Deriva más fina}: con 5 variables, la proporción que deriva solo se mueve en saltos del 20~\%.
+  \item \textbf{Despliegue en la nube} de la API y el frontend, para que el sistema no dependa de un portátil.
+\end{itemize}
+
+% ============================================================== REFERENCIAS
+\begin{thebibliography}{9}
+\bibitem{elorza2026} M.~Elorza, S.~Segura y E.~Castellano (2026). Reducing product waste within the retail
+  industry: a post-COVID-19 era study on enhancing demand prediction with hybrid prediction models.
+  \emph{Applied Economics}, 58(2), 332--347.
+  \url{https://doi.org/10.1080/00036846.2025.2452538}
+\bibitem{elorza2024} M.~Elorza, S.~Segura y E.~Castellano (2025). Prediction of customer demand for
+  perishable products in retail inventory management, using the hybrid Prophet-XGBoost model during the
+  post-COVID-19 period. \emph{Applied Economics Letters}, 32(17).
+  \url{https://doi.org/10.1080/13504851.2024.2333995}
+\bibitem{vn2} VN2 Inventory Planning Challenge (2025). Zenodo. \url{https://doi.org/10.5281/zenodo.23265416}
+  (licencia CC~BY~4.0).
+\end{thebibliography}
+
+\appendix
+\section{Capturas adicionales}
+\begin{figure}[H]
+\centering
+\captura[\linewidth]{mlflow.png}{MLflow}
+\caption{Modelos registrados en MLflow. Cada fila es un modelo entrenado, con la versión del registro que le
+corresponde y el WAPE de los dos modelos en el duelo. La versión 1 es el modelo inicial, con su WAPE de
+validación. Las filas repetidas corresponden a una ejecución anterior de la producción simulada.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\captura[0.9\linewidth]{streamlit_prevision.png}{Página \enquote{Previsión} de Streamlit}
+\caption{Previsión frente a ventas reales en el frontend.}
+\end{figure}
+
+\end{document}
