@@ -59,6 +59,7 @@ jobs:
         run: |
           cd "${DEPLOY_DIR:-$HOME/repos/retail-replenishment-mlops}"
           docker compose up -d --build
+          docker compose restart api frontend
 
       - name: Prueba de humo
         run: |
