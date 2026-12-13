@@ -5,7 +5,9 @@
   GET  /series            tiendas y productos disponibles, con su jerarquía
   GET  /forecast          demanda media prevista de una serie, semana a semana
   POST /order             pedido sugerido para una serie, dado su stock y lo que está en camino
-  GET  /orders            pedidos sugeridos de todas las series para una semana (para el frontend)
+  GET  /orders            nivel objetivo y previsión de todas las series para una semana
+  POST /orders            pedido sugerido de muchas series a la vez, dado el stock de cada una (frontend)
+  GET  /history           ventas históricas de una serie, con las semanas sin stock (frontend)
 
 Las variables se calculan con el mismo código que en el entrenamiento (paquete retail). Como solo usan ventas
 de hace 3 semanas o más, se puede prever hasta 3 semanas después del último dato (hasta el 24-06-2024).
@@ -30,7 +32,7 @@ from retail.features import build_features  # noqa: E402
 from retail.pipeline import model_input  # noqa: E402
 
 _lock = threading.Lock()
-_state: dict = {"model": None, "version": None, "fe": None}
+_state: dict = {"model": None, "version": None, "cutoff": None, "fe": None, "clean": None}
 
 
 def _features() -> pd.DataFrame:
@@ -39,12 +41,18 @@ def _features() -> pd.DataFrame:
     return _state["fe"]
 
 
+def _clean() -> pd.DataFrame:
+    if _state["clean"] is None:
+        _state["clean"] = load_clean()
+    return _state["clean"]
+
+
 def _load_model() -> None:
     import mlflow
     v = mlflow.MlflowClient().get_model_version_by_alias(registry.MODEL_NAME, "champion")
     model = registry.load("champion")
     with _lock:
-        _state["model"], _state["version"] = model, str(v.version)
+        _state["model"], _state["version"], _state["cutoff"] = model, str(v.version), v.tags.get("cutoff")
 
 
 def _model():
@@ -72,6 +80,11 @@ def _rows(week: pd.Timestamp, store: int | None = None, product: int | None = No
 def _predict(rows: pd.DataFrame, kind: str) -> np.ndarray:
     model, _ = _model()
     return model.predict(model_input(rows, model.unwrap_python_model().features), params={"kind": kind})
+
+
+def order_qty(target, position):
+    """La política de pedidos, en un solo sitio: subir la posición de inventario hasta el nivel objetivo."""
+    return np.maximum(0, np.round(np.asarray(target, float) - np.asarray(position, float))).astype(int)
 
 
 def _log(endpoint: str, rows: pd.DataFrame, forecast, target=None, order=None) -> None:
@@ -106,7 +119,8 @@ app = FastAPI(title="VN2 · previsión y reposición", lifespan=lifespan,
 def health() -> dict:
     fe = _features()
     return {"status": "ok" if _state["model"] is not None else "sin_modelo", "model": registry.MODEL_NAME,
-            "version": _state["version"], "last_week_available": str(fe["week"].max().date())}
+            "version": _state["version"], "trained_until": _state.get("cutoff"),
+            "last_week_available": str(fe["week"].max().date())}
 
 
 @app.post("/reload")
@@ -176,7 +190,7 @@ def order(req: OrderRequest) -> OrderResponse:
     weeks = [w for w in pd.date_range(k, periods=3, freq="7D") if w <= _features()["week"].max()]
     mean3 = float(sum(_predict(_rows(w, req.store, req.product), "mean")[0] for w in weeks))
     position = req.on_hand + req.in_transit_1 + req.in_transit_2
-    qty = int(max(0, round(target - position)))
+    qty = int(order_qty(target, position))
     _log("order", rows, [mean3], [target], [qty])
     return OrderResponse(store=req.store, product=req.product, week=req.week, model_version=_model()[1],
                          demand_3w_mean=round(mean3, 2), target_level=round(target, 2),
@@ -195,3 +209,52 @@ def orders(week: date) -> dict:
     out["demand_mean"] = [round(float(x), 2) for x in mean]
     out["target_level"] = [round(float(x), 2) for x in target]
     return {"week": str(week), "model_version": _model()[1], "series": out.to_dict("records")}
+
+
+class Stock(BaseModel):
+    store: int
+    product: int
+    on_hand: float = Field(ge=0)
+    in_transit_1: float = Field(0, ge=0)
+    in_transit_2: float = Field(0, ge=0)
+
+
+class OrdersRequest(BaseModel):
+    week: date
+    stock: list[Stock] = Field(min_length=1)
+
+
+@app.post("/orders")
+def orders_with_stock(req: OrdersRequest) -> dict:
+    """Pedido sugerido de muchas series a la vez. Series sin datos esa semana se ignoran."""
+    rows = _rows(pd.Timestamp(req.week))
+    st = pd.DataFrame([x.model_dump() for x in req.stock])
+    keys = rows[C.ID_COLS].astype(int).rename(columns=str.lower).reset_index(drop=True)
+    merged = keys.merge(st, on=["store", "product"], how="left", indicator=True)
+    sel = (merged["_merge"] == "both").to_numpy()
+    if not sel.any():
+        raise HTTPException(404, "Ninguna de las series enviadas tiene datos esa semana")
+    rows, merged = rows[sel], merged[sel].drop(columns="_merge").reset_index(drop=True)
+    target = _predict(rows, "q83")
+    mean = _predict(rows, "mean")
+    position = merged[["on_hand", "in_transit_1", "in_transit_2"]].sum(axis=1).to_numpy()
+    qty = order_qty(target, position)
+    _log("orders", rows, mean, target, qty)
+    merged["inventory_position"] = position
+    merged["demand_mean"] = np.round(mean.astype(float), 2)
+    merged["target_level"] = np.round(target.astype(float), 2)
+    merged["order"] = qty
+    return {"week": str(req.week), "model_version": _model()[1], "critical_ratio": round(C.CRITICAL_RATIO, 3),
+            "series": merged.to_dict("records")}
+
+
+@app.get("/history")
+def history(store: int, product: int) -> dict:
+    """Ventas semanales de una serie. in_stock=False: hubo rotura y la demanda real es desconocida (censurada)."""
+    d = _clean()
+    d = d[(d["Store"] == store) & (d["Product"] == product)]
+    if d.empty:
+        raise HTTPException(404, "Serie no encontrada")
+    out = pd.DataFrame({"week": d["week"].dt.date.astype(str), "sales": d["sales"].astype(float),
+                        "in_stock": d["in_stock"].astype(object).where(d["in_stock"].notna(), None)})
+    return {"store": store, "product": product, "weeks": out.to_dict("records")}

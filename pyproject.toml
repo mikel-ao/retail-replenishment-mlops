@@ -27,6 +27,7 @@ where = ["src"]
 [tool.ruff]
 line-length = 120
 extend-exclude = ["vendor", "notebooks"]
+src = ["src", "api", "dags", "frontend"]     # para ruff, estos módulos son del proyecto
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]       # errores, imports ordenados y fallos típicos (bugbear)

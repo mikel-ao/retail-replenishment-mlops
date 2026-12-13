@@ -62,7 +62,7 @@ jobs:
 
       - name: Prueba de humo
         run: |
-          for url in localhost:5001/health localhost:9696/health localhost:3000/api/health; do
+          for url in localhost:5001/health localhost:9696/health localhost:3000/api/health localhost:8501/_stcore/health; do
             for i in $(seq 1 30); do curl -sf "$url" > /dev/null && break; sleep 5; done
             curl -sf "$url" > /dev/null && echo "OK  $url" || { echo "FALLA $url"; exit 1; }
           done

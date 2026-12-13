@@ -106,6 +106,21 @@ services:
       mlflow: { condition: service_started }
     restart: unless-stopped
 
+  frontend:
+    build: { context: ., dockerfile: docker/frontend.dockerfile }
+    container_name: frontend
+    ports: ["8501:8501"]
+    environment:
+      API_URL: http://api:9696
+      GRAFANA_URL: http://localhost:3000                  # el enlace lo abre el navegador, no el contenedor
+      VN2_DATA: /app/data/raw/vn2
+    volumes:
+      - ./frontend:/app/frontend:ro
+      - ./data:/app/data:ro                                # estado de inventario real de VN2 (ejemplo)
+    depends_on:
+      api: { condition: service_started }
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:latest           # fija la versión que acabes usando (docker compose images)
     container_name: grafana

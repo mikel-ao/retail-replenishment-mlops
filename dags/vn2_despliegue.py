@@ -3,8 +3,9 @@
 import os
 from datetime import datetime, timedelta
 
-from _common import LOTE_PARAM, pipeline
 from airflow.sdk import Param, dag, task
+
+from _common import LOTE_PARAM, pipeline
 
 
 @dag(

@@ -1,8 +1,9 @@
 """La API con un modelo falso (en la CI no hay MLflow)."""
-import main
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+
+import main
 
 
 class FakeModel:
@@ -50,3 +51,24 @@ def test_503_without_model(monkeypatch):
     r = TestClient(main.app).get("/forecast", params={"store": s["store"], "product": s["product"],
                                                       "week": "2024-06-10"})
     assert r.status_code == 503
+
+
+def test_order_policy_never_negative():
+    assert main.order_qty([10, 3, 5.6], [4, 8, 0]).tolist() == [6, 0, 6]
+
+
+def test_orders_with_stock(client):
+    s = client.get("/series").json()[:3]
+    stock = [{"store": x["store"], "product": x["product"], "on_hand": i, "in_transit_1": 1} for i, x in
+             enumerate(s)] + [{"store": 999, "product": 999, "on_hand": 0}]           # serie inexistente: se ignora
+    r = client.post("/orders", json={"week": "2024-06-10", "stock": stock}).json()
+    assert [x["order"] for x in r["series"]] == [9, 8, 7]                          # 10 - (stock + 1)
+    assert r["model_version"] == "7" and len(r["series"]) == 3
+
+
+def test_history_marks_stockouts(client):
+    s = client.get("/series").json()[0]
+    w = client.get("/history", params={"store": s["store"], "product": s["product"]}).json()["weeks"]
+    assert w[-1]["week"] == "2024-06-03"
+    assert {x["in_stock"] for x in w} <= {True, False, None}
+    assert client.get("/history", params={"store": 999, "product": 999}).status_code == 404
