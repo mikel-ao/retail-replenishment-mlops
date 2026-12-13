@@ -38,6 +38,7 @@
 \definecolor{gris}{HTML}{8C8C8C}
 
 \captionsetup{font=small,labelfont=bf}
+\captionsetup[table]{position=top,skip=6pt}  % títulos de tabla arriba; pies de figura abajo
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
 
@@ -158,6 +159,7 @@ Se valoraron tres conjuntos públicos de demanda minorista:
 
 \begin{table}[H]
 \centering\small
+\caption{Conjuntos de datos considerados.}
 \begin{tabularx}{\linewidth}{l l X}
 \toprule
 \textbf{Conjunto} & \textbf{Datos} & \textbf{Valoración} \\
@@ -167,7 +169,6 @@ VN1 & 2020--2023, semanal & Más actual, pero de nuevo sin información de stock
 \textbf{VN2} & 2021--2024, semanal, 599 series & \textbf{Incluye stock}, costes reales del problema y un simulador oficial. Permite medir el resultado en euros. Licencia CC~BY~4.0. \\
 \bottomrule
 \end{tabularx}
-\caption{Conjuntos de datos considerados.}
 \end{table}
 
 Se eligió \textbf{VN2}~\cite{vn2}: es el único que convierte el proyecto en un problema de gestión (cuánto
@@ -177,6 +178,7 @@ el portátil.
 \subsection{Descripción}
 \begin{table}[H]
 \centering\small
+\caption{Resumen de los datos de VN2.}
 \begin{tabular}{lr}
 \toprule
 Combinaciones tienda $\times$ producto (series) & 599 \\
@@ -188,7 +190,6 @@ Ventas medianas por serie & 1,17 uds./semana \\
 Semanas sin stock (hasta 08-04-2024) & 4,6~\% \\
 \bottomrule
 \end{tabular}
-\caption{Resumen de los datos de VN2.}
 \end{table}
 
 Además de las ventas, VN2 incluye la jerarquía de producto (grupo de departamento, departamento, división,
@@ -312,6 +313,8 @@ parecería mejor en el laboratorio que en producción. Un test automático lo co
 
 \begin{table}[H]
 \centering\small
+\caption{Variables del modelo. Los identificadores de tienda y producto se excluyen: no mejoraban la
+validación y favorecían que el modelo memorizara series concretas.}
 \begin{tabularx}{\linewidth}{l X}
 \toprule
 \textbf{Grupo} & \textbf{Variables} \\
@@ -323,8 +326,6 @@ Jerarquía & Grupo de departamento, departamento, división, grupo de producto, 
 Prophet & Previsión relativa del grupo, componente anual y crecimiento de la tendencia \\
 \bottomrule
 \end{tabularx}
-\caption{Variables del modelo. Los identificadores de tienda y producto se excluyen: no mejoraban la
-validación y favorecían que el modelo memorizara series concretas.}
 \end{table}
 
 \subsection{Arquitectura híbrida Prophet + XGBoost}
@@ -374,6 +375,8 @@ absoluto total dividido entre la demanda total) se calcula solo en las semanas c
 
 \begin{table}[H]
 \centering\small
+\caption{Error en validación. Sesgo medio: \(-19\,\%\) la media de 13 semanas, \(-10\,\%\) los dos XGBoost.}
+\label{tab:validacion}
 \begin{tabular}{lcccc}
 \toprule
 & \multicolumn{3}{c}{\textbf{WAPE por ventana}} & \\
@@ -386,8 +389,6 @@ XGBoost & \textbf{0,526} & 0,659 & 0,555 & 0,580 \\
 Híbrido Prophet + XGBoost & 0,579 & 0,663 & \textbf{0,553} & 0,598 \\
 \bottomrule
 \end{tabular}
-\caption{Error en validación. Sesgo medio: \(-19\,\%\) la media de 13 semanas, \(-10\,\%\) los dos XGBoost.}
-\label{tab:validacion}
 \end{table}
 
 \clave{\textbf{Lectura honesta.} En validación \textbf{ningún modelo domina}: la media móvil de 13 semanas tiene
@@ -446,6 +447,7 @@ alerta; el despliegue, si el modelo nuevo gana. Todos los servicios corren en co
 
 \begin{table}[H]
 \centering\small
+\caption{Pila tecnológica.}
 \begin{tabularx}{\linewidth}{l l X}
 \toprule
 \textbf{Función} & \textbf{Herramienta} & \textbf{Por qué} \\
@@ -461,7 +463,6 @@ Interfaz & Streamlit & Una aplicación para quien hace los pedidos, sin escribir
 CI/CD & GitHub Actions & Integrado con el repositorio. \\
 \bottomrule
 \end{tabularx}
-\caption{Pila tecnológica.}
 \end{table}
 
 \textbf{Restricción de recursos.} Todo el sistema corre en un portátil con 8~GB de RAM, de los que Docker
@@ -496,6 +497,7 @@ pendientes en orden (\emph{catchup}), uno detrás de otro.
 
 \begin{table}[H]
 \centering\small
+\caption{DAGs de Airflow.}
 \begin{tabularx}{\linewidth}{l X}
 \toprule
 \textbf{DAG} & \textbf{Qué hace} \\
@@ -506,7 +508,6 @@ vn2\_entrenamiento & Entrena un challenger y lo enfrenta al champion. \\
 vn2\_despliegue & Reentrena al ganador con el lote completo, lo registra como \texttt{@champion} y pide a la API que lo cargue. \\
 \bottomrule
 \end{tabularx}
-\caption{DAGs de Airflow.}
 \end{table}
 
 Decisiones de diseño:
@@ -532,6 +533,7 @@ En cada lote se comprueban, en este orden:
 
 \begin{table}[H]
 \centering\small
+\caption{Reglas de decisión, en orden de prioridad.}
 \begin{tabularx}{\linewidth}{l X l}
 \toprule
 \textbf{Comprobación} & \textbf{Regla} & \textbf{Decisión} \\
@@ -542,7 +544,6 @@ En cada lote se comprueban, en este orden:
 -- & En otro caso & seguir \\
 \bottomrule
 \end{tabularx}
-\caption{Reglas de decisión, en orden de prioridad.}
 \end{table}
 
 \begin{itemize}
@@ -570,6 +571,8 @@ código que en el entrenamiento, para evitar diferencias entre entrenamiento y p
 
 \begin{table}[H]
 \centering\small
+\caption{Endpoints de la API. Cada respuesta queda registrada en Postgres con la versión del modelo que la
+generó.}
 \begin{tabularx}{\linewidth}{l l X}
 \toprule
 \textbf{Método} & \textbf{Ruta} & \textbf{Uso} \\
@@ -583,8 +586,6 @@ POST & /orders & Pedido sugerido de muchas series a la vez. \\
 GET & /history & Ventas históricas de una serie, con las roturas. \\
 \bottomrule
 \end{tabularx}
-\caption{Endpoints de la API. Cada respuesta queda registrada en Postgres con la versión del modelo que la
-generó.}
 \end{table}
 
 \textbf{La regla de pedido vive en un solo sitio}, la API. El frontend no la recalcula: si cambia la
@@ -673,6 +674,7 @@ los lotes en que se promocionó un modelo nuevo.}
 
 \begin{table}[H]
 \centering\small
+\caption{Resumen de la producción simulada (17 lotes, enero de 2023 a abril de 2024).}
 \begin{tabular}{lcc}
 \toprule
 & \textbf{Sistema} & \textbf{Congelado} \\
@@ -683,7 +685,6 @@ Reentrenamientos lanzados & \reentrenos & -- \\
 Modelos promocionados & \promociones & -- \\
 \bottomrule
 \end{tabular}
-\caption{Resumen de la producción simulada (17 lotes, enero de 2023 a abril de 2024).}
 \end{table}
 
 \subsection{Coste}
@@ -702,6 +703,9 @@ cobertura de 4 semanas).
 
 \begin{table}[H]
 \centering\small
+\caption{Coste de reposición en los 17 lotes (las dos primeras semanas de arranque no se cuentan). Las ventas
+perdidas cuestan 1~€ por unidad. El nivel de servicio es la proporción de la demanda que se sirvió.}
+\label{tab:costes}
 \begin{tabular}{lrrrr}
 \toprule
 \textbf{Política} & \textbf{Coste total} & \textbf{Ventas perdidas} & \textbf{Coste de stock} & \textbf{Nivel de servicio} \\
@@ -709,9 +713,6 @@ cobertura de 4 semanas).
 \filaCostes
 \bottomrule
 \end{tabular}
-\caption{Coste de reposición en los 17 lotes (las dos primeras semanas de arranque no se cuentan). Las ventas
-perdidas cuestan 1~€ por unidad. El nivel de servicio es la proporción de la demanda que se sirvió.}
-\label{tab:costes}
 \end{table}
 
 \clave{\textbf{Resultado principal.} Reentrenar compensa: el sistema ahorra \ahorroCong{} frente al modelo
@@ -756,6 +757,7 @@ las promociones marcadas), deriva, roturas de stock, sesgo y costes.}
 
 \begin{table}[H]
 \centering\small
+\caption{Principales problemas y su solución.}
 \begin{tabularx}{\linewidth}{X X X}
 \toprule
 \textbf{Problema} & \textbf{Causa} & \textbf{Solución} \\
@@ -768,7 +770,6 @@ Los 4 primeros lotes fallaron & La API aún no existía cuando el despliegue la 
 Frontend con 404 y 405 & La API seguía con el código antiguo tras desplegar & La CD reinicia la API y el frontend \\
 \bottomrule
 \end{tabularx}
-\caption{Principales problemas y su solución.}
 \end{table}
 
 % ============================================================== 9. CONCLUSIONES
