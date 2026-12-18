@@ -731,7 +731,7 @@ sistema es más barato. Los cuatro últimos (2024) se llevan toda la ventaja acu
 \textbf{¿Qué pasa en 2024?} No es un problema de precisión: el WAPE del sistema en esos lotes es normal y
 mejor que el del congelado. Es un problema de \textbf{exceso de stock después del pico de Navidad}. En los
 cuatro lotes de 2024 el sistema acumula \excesoStock{} más de coste de stock que el benchmark, mientras que sus
-ventas perdidas son parecidas. La explicación más probable está en el diseño: el nivel objetivo se calcula con ventas de hace 3
+ventas perdidas son parecidas. La causa, que confirma el análisis de la sección~\ref{sec:shap}, está en el diseño: el nivel objetivo se calcula con ventas de hace 3
 semanas o más, así que en enero todavía \enquote{ve} la demanda de diciembre y pide para una temporada alta
 que ya ha terminado. El benchmark usa las ventas de la semana anterior y se adapta antes. El congelado sufre lo
 mismo, lo que confirma que es estructural y no un mal modelo concreto.
@@ -743,6 +743,72 @@ mejorar su error y aun así pedir demasiado.
 Por el contrario, el sistema sirve más demanda (un nivel de servicio del \servSis{} frente al \servBench{} del
 benchmark): durante la temporada alta, cuando quedarse sin stock es más caro, el sistema protege mejor las
 ventas, y esa es la razón de que vaya por delante hasta diciembre.
+
+\subsection{Explicabilidad: qué mueve al modelo}\label{sec:shap}
+Para comprobar la explicación anterior, y no quedarse en una hipótesis, se analizaron los dos XGBoost con
+SHAP~\cite{shap} (\texttt{notebooks/04\_shap.ipynb}). SHAP reparte cada predicción entre las variables: la
+base más la suma de las contribuciones reproduce exactamente la predicción. En el modelo de la media (Tweedie)
+las contribuciones están en escala logarítmica, así que actúan como factores multiplicativos sobre la
+demanda; en el del nivel objetivo están en unidades. Se usó el algoritmo exacto para árboles, y se comprobó
+que coincide con el que incorpora XGBoost.
+
+Para no introducir fuga de información, el análisis global usa el champion inicial sobre los 17 lotes, que
+nunca vio (unas 6\,300 filas, muestreadas por tienda y sin semanas con la demanda censurada), y el análisis de
+enero de 2024 usa el champion que estaba en producción entonces (v9, entrenado hasta noviembre de 2023).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{fig/shap_familias.png}
+\caption{Peso de cada familia de variables en el total de |SHAP| de los dos modelos.}
+\label{fig:shapfam}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Las medias móviles mandan}: son el 43~\% del total en el modelo de la media y el 56~\% en el del
+        nivel objetivo. El pedido depende, sobre todo, del nivel reciente de cada serie.
+  \item \textbf{Prophet pesa poco}: el 12~\% y el 9~\%. El modelo lo usa, pero en la validación no mejoraba el
+        error de XGBoost solo (tabla~\ref{tab:validacion}). Ambas cosas son compatibles: SHAP mide cuánto
+        \emph{usa} el modelo una variable, no cuánto \emph{mejora} la predicción con ella, y la información de
+        Prophet se solapa con la de las medias móviles y la semana del año.
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\caption{Nivel objetivo frente a la demanda real de las 3 semanas siguientes (champion v9). Un percentil 0,83
+bien calibrado cubre la demanda el 83~\% de las veces.}
+\label{tab:cobertura}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Periodo} & \textbf{Cobertura} & \textbf{Nivel objetivo / demanda real} \\
+\midrule
+Diciembre de 2023 & 75,9~\% & 1,22 \\
+Enero de 2024 & 86,5~\% & \textbf{1,53} \\
+Febrero de 2024 & 84,1~\% & 1,32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En diciembre el nivel objetivo se queda corto (la demanda sube más rápido que las medias móviles) y en enero
+se pasa: en total, un 53~\% por encima de la demanda real. En el 10~\% de casos con más exceso, las medias
+móviles suben el nivel objetivo unas 31 unidades sobre la base, y el calendario solo lo baja unas 2.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig/shap_enero2024.png}
+\caption{Contribución de cada familia al nivel objetivo del 1 de enero de 2024 en las tres series con más
+exceso. En rojo, lo que sube el pedido; en azul, lo que lo baja.}
+\label{fig:shapenero}
+\end{figure}
+
+En la serie con más exceso (tienda 60, producto 23), la demanda pasa de entre 190 y 310 unidades a la semana
+en diciembre a entre 18 y 34 en enero. El 1 de enero, la media de 4 semanas todavía vale 175 porque se calcula
+con semanas de diciembre, y es la variable que más sube el pedido.
+
+\clave{\textbf{La hipótesis se confirma.} El exceso de stock de enero viene de variables que todavía reflejan
+la temporada alta. Y aparece un segundo factor: \textbf{Prophet prevé el final de la temporada una o dos semanas
+tarde}. Para la semana del 1 de enero todavía prevé demanda alta en el grupo de producto (su previsión relativa
+vale 1,57) y suma entre 30 y 50 unidades al nivel objetivo de esas tres series; solo a partir del 8 de enero
+baja de 1 y corrige. Con menos de dos años de historia, Prophet solo ha visto una Navidad completa.}
 
 \subsection{Monitorización en Grafana}
 \begin{figure}[H]
@@ -799,6 +865,10 @@ Frontend con 404 y 405 & La API seguía con el código antiguo tras desplegar & 
         a la regla sencilla para promocionarse.
   \item \textbf{Nivel objetivo con información más reciente} (retardo de 1 semana), como el benchmark, para
         reaccionar antes al final de la temporada alta.
+  \item \textbf{Una variable de \enquote{semanas desde el pico}} de la temporada, para que el modelo sepa que las
+        medias móviles de enero están infladas por diciembre.
+  \item \textbf{Revisar el papel de Prophet}: con más historia, o sustituido por variables de estacionalidad más
+        sencillas, ya que pesa poco, no mejora la validación y llega tarde al final de la temporada.
   \item \textbf{Deriva más fina}: con 5 variables, la proporción que deriva solo se mueve en saltos del 20~\%.
   \item \textbf{Despliegue en la nube} de la API y el frontend, para que el sistema no dependa de un portátil.
 \end{itemize}
@@ -813,6 +883,8 @@ Frontend con 404 y 405 & La API seguía con el código antiguo tras desplegar & 
   perishable products in retail inventory management, using the hybrid Prophet-XGBoost model during the
   post-COVID-19 period. \emph{Applied Economics Letters}, 32(17).
   \url{https://doi.org/10.1080/13504851.2024.2333995}
+\bibitem{shap} S.~M. Lundberg y S.-I. Lee (2017). A unified approach to interpreting model predictions.
+  \emph{Advances in Neural Information Processing Systems}, 30.
 \bibitem{vn2} VN2 Inventory Planning Challenge (2025). Zenodo. \url{https://doi.org/10.5281/zenodo.23265416}
   (licencia CC~BY~4.0).
 \end{thebibliography}

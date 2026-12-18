@@ -106,7 +106,8 @@ En costes de reposición, el sistema ahorra **2.550 €** frente al modelo conge
 Frente al **benchmark oficial de VN2** (media móvil de 13 semanas con factor estacional), el sistema es
 1.209 € más barato hasta diciembre de 2023, pero pierde 2.792 € entre enero y abril de 2024 por **exceso de
 stock tras la temporada alta**, y en el total el benchmark resulta **un 2,7 % más barato** (57.870 €). Las
-alarmas vigilan el error y la deriva, no el coste, así que no lo detectan. Ver [trabajo futuro](#trabajo-futuro).
+alarmas vigilan el error y la deriva, no el coste, así que no lo detectan. El análisis con SHAP confirma la causa
+(ver [explicabilidad](#explicabilidad-shap)) y el [trabajo futuro](#trabajo-futuro) propone cómo corregirla.
 
 ---
 
@@ -229,6 +230,9 @@ vendor/vn2/        scripts oficiales de VN2 (validación del simulador de costes
   habría detectado el sobrepedido de enero de 2024.
 - **Nivel objetivo con información más reciente.** El benchmark usa las ventas de la semana anterior;
   el modelo, por diseño, las de hace 3 semanas, y tarda más en reaccionar al final de la temporada alta.
+- **Una variable de "semanas desde el pico"** de la temporada, para que el modelo sepa que las medias
+  móviles de enero están infladas por diciembre.
+- **Revisar el papel de Prophet**: pesa poco, no mejora la validación y llega tarde al final de la temporada.
 - **Deriva más fina.** Con 5 variables vigiladas, la proporción que deriva solo puede moverse en saltos
   del 20 %.
 - **Despliegue en la nube** de la API y el frontend.
