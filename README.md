@@ -110,6 +110,31 @@ alarmas vigilan el error y la deriva, no el coste, así que no lo detectan. Ver 
 
 ---
 
+## Explicabilidad (SHAP)
+
+`notebooks/04_shap.ipynb` explica los dos XGBoost con SHAP (TreeSHAP exacto, contrastado con el de XGBoost).
+El análisis global usa el champion inicial sobre los 17 lotes, que nunca vio; el de enero de 2024, el
+champion que estaba en producción entonces (v9), para no explicar enero con un modelo que ya lo había visto.
+
+![Peso de cada familia de variables](docs/img/shap_familias.png)
+
+- **Las medias móviles mandan**: son más del 40 % del total de |SHAP| en el modelo de la media y más de la
+  mitad (56 %) en el del nivel objetivo. El pedido depende sobre todo del nivel reciente de cada serie.
+- **Prophet pesa poco**: un 12 % en la media y un 9 % en el nivel objetivo. El modelo lo usa, pero en la
+  validación no mejoró el error de XGBoost solo, y con menos de dos años de historia su estacionalidad anual
+  está poco identificada.
+- **Enero de 2024**: el nivel objetivo fue en total más de un 50 % mayor que la demanda real de las 3 semanas
+  (en torno al 22 % en diciembre y al 30 % en febrero), y cubrió la demanda el 86 % de las veces en lugar del
+  83 % previsto.
+- **El exceso viene de variables que aún reflejan diciembre.** En el 10 % de casos con más exceso, las medias
+  móviles suben el nivel objetivo unas 30 uds. sobre la base; el calendario lo baja menos de 2.
+- **Prophet prevé el final de la temporada una o dos semanas tarde**: el 1 de enero todavía empuja el nivel
+  objetivo hacia arriba (entre 30 y 50 uds. en las tres series con más exceso) y solo corrige a partir del 8.
+
+![Enero de 2024: qué sube el nivel objetivo](docs/img/shap_enero2024.png)
+
+---
+
 ## Cómo ejecutarlo
 
 **Requisitos:** Docker Desktop (6 GB de RAM como mínimo) y conda.
@@ -187,7 +212,7 @@ dags/              los 4 DAGs de Airflow
 api/               API de FastAPI
 frontend/          app de Streamlit
 scripts/           entrenamiento inicial y simulación sin Airflow
-notebooks/         exploración, baselines y desarrollo del modelo
+notebooks/         exploración, baselines, desarrollo del modelo y explicabilidad (SHAP)
 grafana/           datasource y panel provisionados
 postgres-init/     bases de datos, usuarios y tablas de monitorización
 docker/            Dockerfiles

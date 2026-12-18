@@ -17,3 +17,4 @@ dependencies:
   - pip
   - pip:
       - evidently==0.7.23
+      - shap>=0.51          # las versiones antiguas no leen los modelos de XGBoost 3 con TreeExplainer
