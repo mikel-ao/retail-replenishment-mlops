@@ -1,7 +1,7 @@
 """Entrena el champion inicial (datos hasta el 26-12-2022) y lo registra en MLflow como @champion y @frozen.
 
 Uso, con el stack levantado:
-    MLFLOW_TRACKING_URI=http://localhost:5000 python scripts/train_initial.py
+    python scripts/train_initial.py            (MLflow en http://localhost:5001, el valor por defecto)
 """
 import sys
 from pathlib import Path

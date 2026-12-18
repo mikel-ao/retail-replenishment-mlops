@@ -148,6 +148,9 @@ conda env create -f environment.yml
 conda activate retail-mlops
 ```
 
+Las contraseñas de `.env.example`, `postgres-init/` y Grafana son solo para desarrollo local: cámbialas si
+expones algún servicio fuera de tu máquina.
+
 **1. Levantar el stack**
 
 ```bash
@@ -196,10 +199,12 @@ despliega Airflow.
   Los tests comprueban, entre otras cosas, que el simulador de costes reproduce los 4.334,0 € oficiales del
   benchmark de VN2, que las variables no usan datos del futuro, que la API responde bien y que los DAGs
   recorren exactamente los 17 lotes.
-- **CD**, en cada push a `main`: un runner *self-hosted* en el Mac actualiza el código, reconstruye y
-  reinicia los contenedores y comprueba que todos los servicios responden.
+- **CD**: un runner *self-hosted* en el Mac actualiza el código, reconstruye y reinicia los contenedores y
+  comprueba que todos los servicios responden. Durante el proyecto se ejecutaba en cada push a `main`. Ahora
+  que los datos ya no cambian, **solo se lanza a mano** (Actions → CI/CD → *Run workflow*): un runner
+  self-hosted no debe quedar expuesto a los pull requests de un repositorio público.
 
-Para activar la CD en tu máquina: en GitHub, **Settings → Actions → Runners → New self-hosted runner**.
+Para usar la CD en tu máquina: en GitHub, **Settings → Actions → Runners → New self-hosted runner**.
 Sigue las instrucciones y arranca el runner con `./run.sh`. Si el repo no está en
 `~/repos/retail-replenishment-mlops`, crea la variable de Actions `DEPLOY_DIR` con su ruta.
 
@@ -236,6 +241,12 @@ vendor/vn2/        scripts oficiales de VN2 (validación del simulador de costes
 - **Deriva más fina.** Con 5 variables vigiladas, la proporción que deriva solo puede moverse en saltos
   del 20 %.
 - **Despliegue en la nube** de la API y el frontend.
+
+---
+
+## Licencia
+
+Código bajo licencia [MIT](LICENSE). Datos de VN2 bajo [CC BY 4.0](vendor/vn2/LICENSE-DATA).
 
 ---
 
