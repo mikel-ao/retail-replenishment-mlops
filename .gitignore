@@ -7,3 +7,10 @@ __pycache__/
 .DS_Store
 Orders - my_policy/
 mlruns/
+docs/memoria/*.aux
+docs/memoria/*.log
+docs/memoria/*.toc
+docs/memoria/*.out
+docs/memoria/*.fls
+docs/memoria/*.fdb_latexmk
+docs/memoria/*.xdv
