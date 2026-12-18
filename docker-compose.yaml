@@ -23,7 +23,8 @@ services:
 
   minio:
     # Las imágenes oficiales de MinIO se retiraron en octubre de 2025: imagen de Chainguard
-    image: cgr.dev/chainguard/minio:latest
+    # Chainguard solo publica "latest" en su versión gratuita: se fija por digest (la imagen exacta usada)
+    image: cgr.dev/chainguard/minio@sha256:3eca1c5c75b305c0e37c68409620bfce0b3535927ff0fd948992b238e9edc7c1
     container_name: minio
     command: server /data --console-address ":9001"
     environment:
@@ -122,7 +123,7 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:latest           # fija la versión que acabes usando (docker compose images)
+    image: grafana/grafana:13.4.0
     container_name: grafana
     ports: ["3000:3000"]
     environment:
