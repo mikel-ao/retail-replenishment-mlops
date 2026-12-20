@@ -1,6 +1,7 @@
 """Protocolo de la comparativa de modelos (experiments/zoo): sin dependencias pesadas.
 
-- El contexto de cada previsión acaba en t-3 y no contiene semanas posteriores.
+- El contexto de cada previsión acaba en t-1 (regla de VN2), o en t-3 en la referencia publicada, y no
+  contiene semanas posteriores.
 - Las semanas sin stock llegan al modelo como NaN, no como cero.
 - La agregación del percentil 0,83 de 3 semanas da una cobertura razonable en un caso sintético,
   y la suma de cuantiles la sobreestima.
@@ -28,29 +29,35 @@ def _toy_fe(n_weeks: int = 20) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_horizons_and_context_end():
+@pytest.mark.parametrize("lag, hs", [(1, (1, 2, 3)), (3, (3, 4, 5))])
+def test_horizons_and_context_end(lag, hs):
     t = pd.Timestamp("2023-05-01")
-    assert P.HORIZONS == (3, 4, 5)
-    assert P.context_end(t) == t - pd.Timedelta(weeks=3)
-    # Los horizontes 3, 4 y 5 desde el final del contexto son justo las semanas que cubre S_t
-    assert [P.context_end(t) + pd.Timedelta(weeks=h) for h in P.HORIZONS] == P.target_weeks(t)
+    assert P.horizons(lag) == hs
+    assert P.context_end(t, lag) == t - pd.Timedelta(weeks=lag)
+    # Los horizontes desde el final del contexto son justo las semanas que cubre S_t (t, t+1, t+2)
+    assert [P.context_end(t, lag) + pd.Timedelta(weeks=h) for h in hs] == P.target_weeks(t)
+    assert P.HORIZONS == (1, 2, 3)          # la comparación principal usa la regla de VN2
 
 
-def test_context_panel_ends_at_t_minus_3_and_keeps_nan():
+@pytest.mark.parametrize("lag", [1, 3])
+def test_context_panel_ends_at_t_minus_lag_and_keeps_nan(lag):
     fe = _toy_fe()
-    t = pd.Timestamp("2023-05-01")              # semana 17 → contexto hasta la semana 14
-    m = P.context_panel(fe, t)
-    assert m.columns.max() == t - pd.Timedelta(weeks=3)
-    assert (m.columns <= P.context_end(t)).all()
+    t = pd.Timestamp("2023-05-01") - pd.Timedelta(weeks=3 - lag)   # el contexto acaba en la semana 14
+    m = P.context_panel(fe, t, lag=lag)
+    assert m.columns.max() == t - pd.Timedelta(weeks=lag)
+    assert (m.columns <= P.context_end(t, lag)).all()
     assert np.isnan(m.loc[(0, 2), m.columns.max()])      # rotura → desconocida, no cero
     assert m.loc[(0, 1), m.columns.max()] == 14.0
 
 
 def test_check_context_detects_leak():
     t = pd.Timestamp("2023-05-01")
-    P.check_context(t, t - pd.Timedelta(weeks=3))
+    P.check_context(t, t - pd.Timedelta(weeks=1))
     with pytest.raises(AssertionError):
-        P.check_context(t, t - pd.Timedelta(weeks=2))
+        P.check_context(t, t)
+    P.check_context(t, t - pd.Timedelta(weeks=3), lag=3)
+    with pytest.raises(AssertionError):
+        P.check_context(t, t - pd.Timedelta(weeks=2), lag=3)
 
 
 def test_three_week_quantile_coverage_synthetic():
@@ -85,3 +92,22 @@ def test_reproduction_check_is_per_policy_and_exact_to_the_cent():
     assert not bad.attrs["ok"]
     assert bad.attrs["ok_by_policy"] == {"benchmark": True, "congelado": True, "sistema": False}
     assert bad.attrs["bad_batches"]["sistema"] == [14]
+
+
+def test_information_lag_shifts_features_and_restores_globals():
+    """Con retardo 1, lag_1 de la fila t es la demanda de t-1 y ma_4 la media de t-4..t-1; al salir,
+    el módulo de producción vuelve a MIN_LAG = 3."""
+    from experiments.zoo import lagged
+
+    from retail import features
+    from retail.config import HIERARCHY
+    weeks = pd.date_range("2023-01-02", periods=30, freq="7D")
+    df = pd.DataFrame({"Store": 0, "Product": 1, "week": weeks, "sales": np.arange(30.0),
+                       "in_stock": pd.array([True] * 30, dtype="boolean"), **{h: 1 for h in HIERARCHY}})
+    df["demand_obs"] = df["sales"]
+    f1 = lagged.build_features(df, 1).set_index("week")
+    t = weeks[20]
+    assert f1.loc[t, "lag_1"] == 19 and f1.loc[t, "ma_4"] == np.mean([16, 17, 18, 19])
+    assert features.MIN_LAG == 3 and features.LAGS[0] == 3
+    f3 = lagged.build_features(df, 3).set_index("week")
+    pd.testing.assert_frame_equal(f3, features.build_features(df).set_index("week"))

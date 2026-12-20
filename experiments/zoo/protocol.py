@@ -5,12 +5,10 @@ Cómo se usa el nivel objetivo (ver src/retail/policy.py): en la semana t se pid
 y el pedido llega al empezar t+2. El siguiente pedido llega en t+3, así que la posición de inventario
 tras pedir tiene que cubrir la demanda de t, t+1 y t+2: S_t es el percentil 0,83 de y3_t = d_t + d_{t+1} + d_{t+2}.
 
-Qué se sabe al pedir: el híbrido usa variables con retardo ≥ MIN_LAG = 3, es decir, ventas hasta t-3.
-Para que la comparación sea justa, un modelo de series ve un contexto que acaba en t-3 y prevé los
-horizontes 3, 4 y 5 (las semanas t, t+1 y t+2 contadas desde t-3). Nunca ve una semana más reciente.
-
-(El benchmark de VN2, tal y como está en policy.benchmark_order_up_to, usa la media móvil hasta t-1:
-ve 2 semanas más que el híbrido. Se reproduce tal cual porque es la política publicada.)
+Qué se sabe al pedir (reglas de VN2): las ventas hasta t-1. La comparación principal usa esa regla:
+un modelo de series ve un contexto que acaba en t-1 y prevé los horizontes 1, 2 y 3 (t, t+1 y t+2).
+El híbrido publicado usa variables con retardo ≥ 3 (ventas hasta t-3); `lag=3` queda como referencia
+de lo publicado (contexto hasta t-3, horizontes 3, 4 y 5). Ningún modelo ve una semana posterior a t-lag.
 """
 import numpy as np
 import pandas as pd
@@ -18,14 +16,22 @@ import pandas as pd
 from retail import backtest
 from retail import config as C
 
-CONTEXT_LAG = C.MIN_LAG                        # la última semana del contexto es t-3
-HORIZONS = tuple(range(CONTEXT_LAG, CONTEXT_LAG + C.HORIZON))   # (3, 4, 5)
-QUANTILE = C.CRITICAL_RATIO                    # 1 / (1 + 0,2) ≈ 0,833
+CONTEXT_LAG = 1                  # regla de VN2: al pedir antes de la semana t se conocen las ventas hasta t-1
+PUBLISHED_LAG = C.MIN_LAG        # el híbrido publicado: variables hasta t-3 (referencia)
+QUANTILE = C.CRITICAL_RATIO      # 1 / (1 + 0,2) ≈ 0,833
 
 
-def context_end(order_week: pd.Timestamp) -> pd.Timestamp:
+def horizons(lag: int = CONTEXT_LAG) -> tuple[int, ...]:
+    """Horizontes que cubre S_t contados desde el final del contexto: (1, 2, 3) con t-1; (3, 4, 5) con t-3."""
+    return tuple(range(lag, lag + C.HORIZON))
+
+
+HORIZONS = horizons()
+
+
+def context_end(order_week: pd.Timestamp, lag: int = CONTEXT_LAG) -> pd.Timestamp:
     """Última semana que puede ver un modelo al calcular S para la semana de pedido `order_week`."""
-    return pd.Timestamp(order_week) - pd.Timedelta(weeks=CONTEXT_LAG)
+    return pd.Timestamp(order_week) - pd.Timedelta(weeks=lag)
 
 
 def target_weeks(order_week: pd.Timestamp) -> list[pd.Timestamp]:
@@ -44,24 +50,24 @@ def validation_weeks() -> list[pd.Timestamp]:
     return [w for s, e in backtest.windows() for w in pd.date_range(s, e, freq="7D")]
 
 
-def check_context(order_week: pd.Timestamp, last_seen: pd.Timestamp) -> None:
-    """Falla si un modelo ha visto una semana posterior a t-3."""
-    if pd.Timestamp(last_seen) > context_end(order_week):
+def check_context(order_week: pd.Timestamp, last_seen: pd.Timestamp, lag: int = CONTEXT_LAG) -> None:
+    """Falla si un modelo ha visto una semana posterior a t-lag."""
+    if pd.Timestamp(last_seen) > context_end(order_week, lag):
         raise AssertionError(f"Fuga: para pedir en {pd.Timestamp(order_week).date()} se ha usado "
-                             f"{pd.Timestamp(last_seen).date()} (máximo {context_end(order_week).date()})")
+                             f"{pd.Timestamp(last_seen).date()} (máximo {context_end(order_week, lag).date()})")
 
 
 def context_panel(fe: pd.DataFrame, order_week: pd.Timestamp, value: str = "demand_obs",
-                  min_weeks: int = 1) -> pd.DataFrame:
+                  min_weeks: int = 1, lag: int = CONTEXT_LAG) -> pd.DataFrame:
     """Contexto de los modelos de series para pedir en `order_week`: series × semanas, de la primera
-    venta de cada serie hasta t-3 incluido. Las semanas sin stock quedan como NaN (demanda desconocida),
+    venta de cada serie hasta t-lag incluido. Las semanas sin stock quedan como NaN (demanda desconocida),
     no como cero. Antes de la primera venta la serie no existe (NaN a la izquierda)."""
-    end = context_end(order_week)
+    end = context_end(order_week, lag)
     h = fe[fe["week"] <= end]
     m = h.pivot_table(index=["Store", "Product"], columns="week", values=value, aggfunc="first",
                       observed=True, dropna=False)
     m = m.loc[h.groupby(["Store", "Product"], observed=True).size().pipe(lambda s: s[s >= min_weeks]).index]
-    check_context(order_week, m.columns.max())
+    check_context(order_week, m.columns.max(), lag)
     return m
 
 

@@ -64,7 +64,7 @@ print(f"{df.groupby(C.ID_COLS).ngroups} series, semanas de {df['week'].min().dat
 # | **Sistema** | *k-1* (solo vía parámetros) | hasta *k-3* (`MIN_LAG = 3`) | inicio de su lote − 1: entre *k-1* y *k-12* | Prophet, con los mismos datos que los parámetros |
 # | **Congelado** | 26-12-2022 (parámetros); *k-3* (variables) | hasta *k-3* | 26-12-2022 | Prophet hasta 26-12-2022 |
 # | **Benchmark publicado** | *k-1* | media de *k-13* a *k-1* | — | histórico anterior a 2023 |
-# | **Modelos de series (fases 1-2)** | *k-3* | contexto hasta *k-3*, horizontes 3, 4 y 5 | — (zero-shot) o el propio contexto | — |
+# | **Modelos de las fases 1-3** | *k-1* | contexto hasta *k-1*, horizontes 1, 2 y 3 (referencia: *k-3*, horizontes 3, 4 y 5) | — (zero-shot) o el propio contexto | — |
 #
 # **Conclusión: el sistema está limitado por diseño.** Las reglas permiten usar las ventas hasta *k-1*,
 # pero todas las variables por fila del híbrido (retardos, medias móviles, cuota de roturas) acaban en
@@ -73,9 +73,9 @@ print(f"{df.groupby(C.ID_COLS).ngroups} series, semanas de {df['week'].min().dat
 # cubrir hasta t+2») aplica el retardo de 3 respecto a la primera semana cubierta (*t*), cuando bastaba
 # con 1. Solo los parámetros del champion (reentrenados al cerrar cada lote) llegan a veces a *k-1*.
 #
-# **Regla para los modelos de series.** Contexto hasta *k-3* y horizontes 3, 4 y 5: la misma información
-# por fila que el híbrido, nunca más. Una variante con todo hasta *k-1* (lo que permite VN2) queda como
-# extra.
+# **Regla de la comparación.** Lo que permite VN2: contexto hasta *k-1* y horizontes 1, 2 y 3 para los
+# modelos de series, y variables con retardo 1 para el híbrido (sección 6). El híbrido publicado
+# (retardo 3) y el benchmark restringido a *k-3* (sección 4) quedan como referencia de lo publicado.
 
 # %%
 # (a) Las variables de la fila k usan como mucho k-3
@@ -97,8 +97,9 @@ before = policy.benchmark_order_up_to(df, [k]).iloc[:, 0]
 after = policy.benchmark_order_up_to(probe, [k]).iloc[:, 0]
 print("El benchmark de la semana", k.date(), "cambia si cambia la venta de k-1:", bool((after != before).any()))
 # (d) Modelos de series
-print("contexto acaba en", P.context_end(k).date(), "→ prevé", [w.date() for w in P.target_weeks(k)],
-      "= horizontes", P.HORIZONS)
+for lag in (1, 3):
+    print(f"con t-{lag}: contexto hasta", P.context_end(k, lag).date(), "→ prevé",
+          [w.date() for w in P.target_weeks(k)], "= horizontes", P.horizons(lag))
 
 # (e) Hasta dónde llegan los parámetros del champion de cada semana de pedido
 prom = hr.promotions().set_index("version")["cutoff"]
@@ -284,6 +285,126 @@ seed_stats(seeds_linux)[1].round(3)
 #   variantes del híbrido entrenadas en las mismas condiciones, diferencias de menos de ~500 € no son
 #   concluyentes. Cambiar de plataforma lo mueve mucho más (§3), y con todo entrenado en Linux el
 #   congelado sale bastante peor y más disperso (67.222 ± 1.103 €).
+
+# %% [markdown]
+# ## 6. El híbrido con la información real de VN2 (retardo 1)
+#
+# El mismo híbrido, con todas las variables por fila desplazadas 1 semana en vez de 3
+# (`experiments/zoo/lagged.py`: sustituye `MIN_LAG` y `LAGS` mientras se calculan las variables, así
+# que el código es exactamente el de `features.py` e `hybrid.py`). Retardos `[1, 2, 3, 6, 13, 52]`,
+# medias móviles hasta *t-1* y las variables de Prophet referidas a la misma ventana.
+#
+# **Mismo protocolo que el sistema, sin copiar sus decisiones.** `experiments/zoo/production.py` repite
+# las reglas de `pipeline.py` lote a lote: WAPE frente al de referencia, drift de Evidently frente a las
+# 52 semanas anteriores al corte del champion, `monitor.decide`, duelo en las 2 últimas semanas y
+# promoción si mejora más de un 1 %. El WAPE de referencia inicial es el de validación en 2022, como en
+# `train_initial.py`. Cada variante toma sus propias decisiones.
+#
+# **Entorno.** Todo se entrena en la imagen de Airflow (Linux, xgboost 3.2.0), v1 incluido, con 10
+# semillas (`experiments/production_runs.py`). El sistema publicado (retardo 3) se reentrena igual, para
+# compararlos en las mismas condiciones.
+#
+# **Validación del simulador.** Con retardo 3, semilla 42 y el v1 registrado (el único entrenado en el
+# Mac), tiene que repetir producción: mismo WAPE, drift y decisión en cada lote, mismos duelos y los
+# mismos euros.
+
+# %%
+PROD = ROOT / "experiments" / "cache" / "production"
+val = "validacion_lag3_s42_v1registrado"
+vm = pd.read_csv(PROD / f"{val}_monitorizacion.csv").merge(
+    pd.read_csv(ROOT / "docs" / "export" / "batch_metrics.csv"), on="batch", suffixes=("", "_pub"))
+ve = pd.read_csv(PROD / f"{val}_eventos.csv").merge(
+    pd.read_csv(ROOT / "docs" / "export" / "model_events.csv"), on="batch", suffixes=("", "_pub"))
+vc = pd.read_csv(PROD / f"{val}_costes.csv")
+check = {
+    "WAPE (máx. |Δ|)": (vm["wape"] - vm["wape_pub"]).abs().max(),
+    "WAPE de referencia (máx. |Δ|)": (vm["wape_ref"] - vm["wape_ref_pub"]).abs().max(),
+    "drift (máx. |Δ|)": (vm["drift_share"] - vm["drift_share_pub"]).abs().max(),
+    "decisiones iguales": bool((vm["decision"] == vm["decision_pub"]).all()),
+    "versiones iguales": bool((vm["model_version"].astype(str) == vm["model_version_pub"].astype(str)).all()),
+    "eventos iguales": bool(len(ve) == 11 and (ve["event"] == ve["event_pub"]).all()),
+    "WAPE de los duelos (máx. |Δ|)": (ve["wape_candidate"] - ve["wape_candidate_pub"]).abs().max(),
+}
+vc["model"] = vc["model"].str.replace(" (retardo 3)", "", regex=False)
+cmpv = harness.check_reproduction(vc, {"sistema": "sistema", "congelado": "congelado"})
+check["costes al céntimo"] = cmpv.attrs["ok_by_policy"]
+pd.Series(check, dtype=object).to_frame("validación")
+
+# %%
+def load_runs(pattern: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    costs = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"{pattern}_costes.csv"))], ignore_index=True)
+    mon = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"{pattern}_monitorizacion.csv"))], ignore_index=True)
+    ev = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"{pattern}_eventos.csv"))], ignore_index=True)
+    return costs, mon, ev
+
+
+runs, mon, ev = load_runs("lag[13]_s*_linux-xgb3.2.0")
+bench, bench3 = res_pub.query("model == 'benchmark'")["cost"].sum(), res_b3["cost"].sum()
+tot = runs.pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+order = ["sistema (retardo 1)", "congelado (retardo 1)", "sistema (retardo 3)", "congelado (retardo 3)"]
+tot = tot[order]
+st = tot.agg(["mean", "std", "min", "max"]).T
+st["gana al benchmark (t-1)"] = tot.lt(bench).mean()
+st["gana al benchmark (t-3)"] = tot.lt(bench3).mean()
+st["gana al sistema publicado"] = tot.lt(pub_tot := res_pub.query("model == 'sistema'")["cost"].sum()).mean()
+st["promociones (media)"] = ev[ev["event"] == "promoted"].groupby(["lag", "seed"]).size().groupby("lag").mean().rename(
+    lambda k: f"sistema (retardo {k})")
+print(f"Referencias: sistema publicado {pub_tot:,.1f} € · benchmark {bench:,.1f} € · benchmark (t-3) {bench3:,.1f} €")
+st.round(3)
+
+# %%
+pairs = {
+    "sistema r1 < sistema r3 (misma semilla)": (tot["sistema (retardo 1)"] < tot["sistema (retardo 3)"]).mean(),
+    "sistema r1 < congelado r1 (misma semilla)": (tot["sistema (retardo 1)"] < tot["congelado (retardo 1)"]).mean(),
+    "congelado r1 < congelado r3 (misma semilla)": (tot["congelado (retardo 1)"] < tot["congelado (retardo 3)"]).mean(),
+    "mejora media del retardo 1 en el sistema (€)": (tot["sistema (retardo 3)"] - tot["sistema (retardo 1)"]).mean(),
+    "mejora media del retardo 1 en el congelado (€)": (tot["congelado (retardo 3)"] - tot["congelado (retardo 1)"]).mean(),
+}
+pd.Series(pairs).round(3).to_frame("valor")
+
+# %% [markdown]
+# ### Enero-abril de 2024 (lotes 14-17): ¿el exceso de stock era por el retardo?
+
+# %%
+def period_table(lo: int, hi: int) -> pd.DataFrame:
+    r = runs[runs["batch"].between(lo, hi)]
+    g = r.groupby(["model", "seed"])[["cost", "holding", "shortage"]].sum()
+    g["coverage"] = r.groupby(["model", "seed"])["coverage"].mean()
+    g["s_over_y3"] = r.groupby(["model", "seed"])["s_over_y3"].mean()
+    t = g.groupby("model").agg(["mean", "std"])
+    t.columns = [f"{a} {b}" for a, b in t.columns]
+    ref = pd.concat([res_pub, res_b3])
+    ref = ref[ref["batch"].between(lo, hi)].groupby("model")[["cost", "holding", "shortage", "coverage", "s_over_y3"]].agg(
+        {"cost": "sum", "holding": "sum", "shortage": "sum", "coverage": "mean", "s_over_y3": "mean"})
+    ref.columns = [f"{c} mean" for c in ref.columns]
+    ref.index = [f"{m} (publicado)" if m in ("sistema", "congelado") else m for m in ref.index]
+    return pd.concat([t.reindex(order), ref])[["cost mean", "cost std", "holding mean", "shortage mean",
+                                                "coverage mean", "s_over_y3 mean"]]
+
+
+print("Lotes 14-17"); display(period_table(14, 17).round(3))  # noqa: F821
+print("Lotes 1-13"); display(period_table(1, 13).round(3))  # noqa: F821
+
+# %% [markdown]
+# **Lectura** (10 semillas, todo en Linux, cada variante con sus propias promociones):
+#
+# - **El retardo 1 no mejora el sistema.** Con retardo 1 cuesta 61.488 ± 740 € y con retardo 3,
+#   60.859 ± 609 €: el de retardo 1 sale ~630 € *peor* de media y solo gana en 3 de las 10 semillas.
+#   La diferencia está dentro del ruido (~1 desviación), así que la conclusión honesta es «no mejora».
+#   El congelado tampoco cambia (67.003 frente a 67.222 €).
+# - **La previsión media sí mejora**, como era de esperar con 2 semanas más de información: WAPE 0,551
+#   frente a 0,563. Pero eso no se traduce en euros: el coste lo decide el cuantil de 3 semanas.
+# - **Enero-abril de 2024 no se explica por el retardo.** En los lotes 14-17 el retardo 1 baja el coste
+#   ~250 € (14.569 frente a 14.819 €, dentro del ruido), y los dos siguen ~2.700 € por encima del
+#   benchmark (11.868 €). El stock sigue siendo el problema: el nivel objetivo es ~1,57-1,59 veces la
+#   demanda real de 3 semanas y cubre el 85-87 % de las filas, por encima del 83 % buscado. El exceso de
+#   enero viene del modelo cuantílico (sobreestima tras la Navidad) y no de ver la demanda dos semanas tarde.
+# - **Con retardo 1 se promociona menos y de forma más irregular** (6,6 ± 1,7 promociones frente a
+#   8,3 ± 0,5): el WAPE de referencia inicial es más bajo (0,58 frente a 0,60) y los challengers lo tienen
+#   más difícil para ganar el duelo por más de un 1 %.
+# - **Ninguna de las 40 ejecuciones gana al benchmark**, ni al publicado ni al restringido a *t-3*, ni al
+#   sistema publicado (59.453 €). Entrenado entero en Linux, el sistema de retardo 3 sale ~1.400 € peor
+#   que el publicado: el v1 entrenado en el Mac fue un punto de partida favorable (§3).
 
 # %%
 res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
