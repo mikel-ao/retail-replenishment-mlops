@@ -8,6 +8,17 @@ con nuestros datos. Código: `experiments/zoo/kumo.py`, `experiments/kumo_runs.p
 Versiones comprobadas el 20-12-2026 en las fuentes oficiales (enlaces al final). Revísalas si pasa tiempo.
 Todos los comandos son de Linux (bash); no hay pasos de Windows.
 
+## Paso 0. Comprobar el driver que ya hay (antes de instalar nada)
+
+```bash
+nvidia-smi
+```
+
+- **Si funciona y la versión del driver es de la serie 570 o posterior: no actualizar el driver.** Ir al
+  paso 2 y elegir PyTorch en la tabla del paso 3 según esa versión (570-579 → `cu128`; 580-594 → `cu130`;
+  595 o posterior → `cu132`).
+- Solo si `nvidia-smi` no funciona o el driver es anterior a la serie 570, seguir el paso 1.
+
 ## Supuestos (comprobar en el PC antes de empezar)
 
 | | Supuesto | Cómo comprobarlo |
@@ -18,7 +29,8 @@ Todos los comandos son de Linux (bash); no hay pasos de Windows.
 | Python | 3.11 (conda o uv) | `python --version` |
 
 Si la distribución no es Ubuntu, el paso 1 cambia (gestor de paquetes y nombre del paquete del driver);
-el resto es igual. Si el driver es más antiguo, el paso 3 indica qué PyTorch usar.
+el resto es igual. Con un driver de la serie 570-594 no hace falta actualizar: el paso 3 indica qué
+PyTorch usar.
 
 ## 0. Lo que hay que saber antes
 
@@ -37,7 +49,7 @@ el resto es igual. Si el driver es más antiguo, el paso 3 indica qué PyTorch u
   con 3.11, el mismo Python que el resto del proyecto).
 - Licencia de Kumo: Apache-2.0 (código y pesos, según el repositorio y la ficha de Hugging Face).
 
-## 1. Driver de NVIDIA (módulos «open»)
+## 1. Driver de NVIDIA (módulos «open»): solo si el paso 0 lo pide
 
 Driver mínimo para Linux según las notas de versión de CUDA:
 
@@ -143,6 +155,14 @@ los pasos 4 y 5. Las comprobaciones nunca se usan para elegir cómo pasar las ro
 
 En la ejecución completa (pasos 4 y 5), `kumo_<variante>_mascara.csv` registra el porcentaje de puntos
 enmascarados (huecos sobre los puntos con historia, relleno inicial, parches con algún hueco y total).
+
+**Ventanas que pueden dar NaN.** Una ventana sin ningún dato (la primera semana de venta de cada serie:
+la media de RevIN sería NaN) o sin ningún parche de 8 semanas completo (la atención quedaría entera
+enmascarada) no se usa para entrenar la cabeza; al predecir, esas filas y cualquier previsión no finita
+llevan la previsión del benchmark de VN2 como respaldo. Con los datos reales (contado sin modelo): al
+predecir son 72 ventanas sin datos y 1.162 sin parche completo, el 2,0 % de las 63.170 filas; al
+entrenar la última cabeza se descartan 3.380 de 78.852 ventanas. `kumo_<variante>_respaldo.csv` guarda
+los recuentos de cada tramo y la tabla de previsiones marca cada fila en la columna `fuente`.
 
 Después, copiar `experiments/cache/phase4/` al Mac. El análisis (método de agregación por calibración,
 percentil de validación y costes por lote) lo hace el cuaderno 05 con las mismas funciones que los

@@ -178,3 +178,55 @@ def test_kumo_windows_has_no_nan_outside_the_mask():
     for (s, p, t), y in zip(keys, Y, strict=True):
         weeks = [t + pd.Timedelta(weeks=h) for h in range(3)]
         assert all(np.isnan(v) == bool(stockout.get((s, p, w), False)) for v, w in zip(y, weeks, strict=True))
+
+
+def test_kumo_masked_mse_with_partial_nan_target_is_finite():
+    """La pérdida de la cabeza excluye las semanas sin stock (Y = NaN): con una Y parcialmente NaN, la pérdida
+    y su gradiente son finitos e iguales al MSE de las semanas observadas. Se salta si no hay torch (CI)."""
+    torch = pytest.importorskip("torch")
+    from experiments.zoo import kumo
+    out = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], requires_grad=True)
+    y = torch.tensor([[1.5, float("nan"), 2.0], [float("nan"), float("nan"), 7.0]])
+    loss = kumo.masked_mse(out, y)
+    loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(out.grad).all()
+    assert np.isclose(float(loss.detach()), np.mean([0.5 ** 2, 1.0 ** 2, 1.0 ** 2]))
+    assert out.grad[0, 1] == 0 and out.grad[1, 0] == 0          # las semanas sin stock no reciben gradiente
+
+
+def test_kumo_forecast_table_uses_benchmark_fallback_and_counts():
+    """Ventanas que pueden dar NaN: sin datos (primera semana de la serie) y sin ningún parche de 8 semanas
+    completo; y previsiones no finitas. Todas llevan la previsión del benchmark como respaldo y se cuentan;
+    la tabla final no tiene NaN. Con un modelo falso: no necesita torch ni Kumo."""
+    from experiments.zoo import kumo
+    weeks = pd.date_range("2023-01-02", periods=20, freq="7D")
+    t = weeks[18]
+    rows = [(0, 1, w, 5.0) for w in weeks]                               # A: 18 semanas de historia
+    rows += [(0, 2, w, 3.0) for w in weeks[15:]]                         # B: 3 semanas → sin parche completo
+    rows += [(0, 3, w, 2.0) for w in weeks[18:]]                         # C: empieza en t → sin datos
+    fe = pd.DataFrame(rows, columns=["Store", "Product", "week", "demand_obs"])
+    mat = kumo.demand_matrix(fe)
+    fallback = pd.DataFrame({"Store": 0, "Product": [1, 2, 3], "week": t, "f1": 9.0, "f2": 9.0, "f3": 9.0})
+
+    class FakeHead:
+        cfg = kumo.KumoConfig(seq_len=32)
+
+        def __init__(self, value):
+            self.value = value
+
+        def predict(self, X, M):
+            return np.full((len(X), 3), self.value, np.float32)
+
+    tab, counts = kumo.forecast_table(FakeHead(1.0), mat, [t], fe, fallback, log=lambda *_: None)
+    tab = tab.set_index("Product")
+    assert counts == {"filas": 3, "sin datos (máscara entera a 0)": 1, "sin parche completo": 1,
+                      "previsión no finita": 0, "con el benchmark como respaldo": 2}
+    assert tab.loc[1, "fuente"] == "kumo" and tab.loc[1, "f1"] == 1.0
+    assert (tab.loc[[2, 3], "fuente"] == "benchmark").all() and (tab.loc[[2, 3], "f1"] == 9.0).all()
+    assert not tab[["f1", "f2", "f3"]].isna().any().any()
+    tab2, counts2 = kumo.forecast_table(FakeHead(np.nan), mat, [t], fe, fallback, log=lambda *_: None)
+    assert counts2["previsión no finita"] == 1 and counts2["con el benchmark como respaldo"] == 3
+    assert not tab2[["f1", "f2", "f3"]].isna().any().any()
+    # Entrenamiento: kumo.risky marca la ventana sin parche completo
+    X, M, _, keys = kumo.windows(mat, [t], seq_len=32, with_target=False)
+    assert dict(zip([k[1] for k in keys], kumo.risky(M), strict=True)) == {1: False, 2: True}

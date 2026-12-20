@@ -64,6 +64,7 @@ def main():
     mat = kumo.demand_matrix(lagged.build_features(df, 1))
     X, M, _, keys = kumo.windows(mat, [T], with_target=False)
     gaps = (np.maximum.accumulate(M > 0, axis=1) & (M == 0)).sum(axis=1)
+    gaps = np.where(kumo.risky(M), -1, gaps)            # sin ventanas que kumo.run no usaría
     pick = np.argsort(-gaps, kind="stable")[:N]
     print(f"Semana de pedido {T.date()}: {len(X)} series; elegidas {N} con {gaps[pick].min()}-{gaps[pick].max()} "
           f"semanas sin stock en el contexto")

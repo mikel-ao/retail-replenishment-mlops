@@ -8,7 +8,8 @@
     python experiments/kumo_runs.py sistema             # cabeza reentrenada al empezar cada lote
 
 Resultados en experiments/cache/phase4/: kumo_<variante>.parquet (formato de los clásicos),
-kumo_<variante>_entrenamientos.csv y kumo_<variante>_mascara.csv (porcentaje de puntos enmascarados).
+kumo_<variante>_entrenamientos.csv, kumo_<variante>_mascara.csv (porcentaje de puntos enmascarados) y
+kumo_<variante>_respaldo.csv (filas con la previsión del benchmark como respaldo, y por qué).
 La máscara es la misma al entrenar la cabeza y al predecir: las dos usan kumo.windows.
 El análisis (percentil de validación y costes) se hace luego en el Mac con el cuaderno 05, igual que para
 los clásicos.
@@ -60,19 +61,28 @@ def main(args):
         head = kumo.KumoHead(cfg).build()
         mat = kumo.demand_matrix(fe)
         X, M, Y, _ = kumo.windows(mat, kumo.training_origins(mat, VAL_START, 8))
+        keep = ~kumo.risky(M)                            # las mismas exclusiones que kumo.run
+        X, M, Y = X[keep], M[keep], Y[keep]
         print(head.fit(X, M, Y))
         t0 = time.time()
-        f = kumo.forecast_table(head, mat, [VAL_START, C.STREAM_END])
+        from experiments.zoo.benchmark_fair import forecasts as benchmark_forecasts
+        f, _ = kumo.forecast_table(head, mat, [VAL_START, C.STREAM_END], fe[["Store", "Product", "week"]],
+                                   benchmark_forecasts(fe, [VAL_START, C.STREAM_END]))
         print(f"previsión de 2 semanas de pedido: {time.time() - t0:.1f} s\n", f.describe().round(2))
     elif step == "comprobar":
         cfg = kumo.KumoConfig(epochs=1, train_stride=8)
         mat = kumo.demand_matrix(fe)
         X, M, Y, _ = kumo.windows(mat, kumo.training_origins(mat, VAL_START, 8))
+        keep = ~kumo.risky(M)                            # las mismas exclusiones que kumo.run
+        X, M, Y = X[keep], M[keep], Y[keep]
         res = []
         for _ in range(2):
             head = kumo.KumoHead(cfg).build()
             head.fit(X, M, Y, log=lambda *_: None)
-            res.append(kumo.forecast_table(head, mat, [VAL_START])[["f1", "f2", "f3"]].to_numpy())
+            from experiments.zoo.benchmark_fair import forecasts as benchmark_forecasts
+            tab, _ = kumo.forecast_table(head, mat, [VAL_START], fe[["Store", "Product", "week"]],
+                                         benchmark_forecasts(fe, [VAL_START]), log=lambda *_: None)
+            res.append(tab[["f1", "f2", "f3"]].to_numpy())
             del head
             torch.cuda.empty_cache()
         print(f"máx. |Δ| entre dos entrenamientos = {np.abs(res[0] - res[1]).max():.3g}")
@@ -89,9 +99,12 @@ def main(args):
         stats.to_csv(OUT / f"kumo_{step}_mascara.csv", index=False)
         print(stats.round(2).to_string(index=False), flush=True)
         t0 = time.time()
-        tab, trainings = kumo.run(fe, step, CAL_START)
+        tab, trainings, fallbacks = kumo.run(fe, step, CAL_START)
         tab.to_parquet(OUT / f"kumo_{step}.parquet")
         pd.DataFrame(trainings).to_csv(OUT / f"kumo_{step}_entrenamientos.csv", index=False)
+        fb = pd.DataFrame(fallbacks)
+        fb.to_csv(OUT / f"kumo_{step}_respaldo.csv", index=False)
+        print(fb.to_string(index=False), flush=True)
         print(f"kumo {step}: {tab['week'].nunique()} semanas de pedido en {time.time() - t0:.0f} s "
               f"({sum(t['seconds'] for t in trainings):.0f} s entrenando)")
 
