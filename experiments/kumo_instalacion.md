@@ -164,6 +164,29 @@ predecir son 72 ventanas sin datos y 1.162 sin parche completo, el 2,0 % de las 
 entrenar la última cabeza se descartan 3.380 de 78.852 ventanas. `kumo_<variante>_respaldo.csv` guarda
 los recuentos de cada tramo y la tabla de previsiones marca cada fila en la columna `fuente`.
 
+**Regla decidida a priori (21-12-2026), antes de ejecutar nada en el PC, para las ventanas sin ningún
+parche completo:**
+
+1. En el PC, antes de los pasos 4 y 5, comprobar si esas ventanas dan previsiones finitas con el modelo
+   cargado (encoder congelado y cabeza recién creada): pasar por el modelo todas las ventanas sin ningún
+   parche completo (las 1.162 de predicción y las de entrenamiento) y contar las previsiones no finitas.
+2. **Si todas son finitas:** incluirlas al entrenar la cabeza y al predecir. El respaldo del benchmark
+   queda solo para las ventanas con la máscara entera a 0 (sin ningún dato) y para cualquier previsión
+   no finita.
+3. **Si alguna no es finita:** mantener la exclusión actual (fuera del entrenamiento y con el respaldo del
+   benchmark al predecir).
+
+La decisión se toma solo con ese recuento de finitud, nunca mirando costes ni previsiones. Se anota el
+resultado (número de ventanas comprobadas y de no finitas) junto a los resultados de Kumo.
+
+**Nota (diagnóstico de los demás modelos, sin recalcular costes).** El simulador pone `S = 0` (y por tanto
+pedido 0) en las filas sin previsión. En los otros modelos del zoo son muy pocas: Croston SBA, TSB, ETS,
+estacional ingenua, Chronos-2 (con y sin covariables), TiRex y TimesFM 2.5 dejan sin previsión 2 de las
+40.128 filas de los lotes (la primera semana de venta de 2 series, sin ningún dato previo) y 13 filas de
+las semanas de validación de 2022. El híbrido no deja ninguna en los lotes. El benchmark, por diseño, no
+deja filas sin previsión: sin datos en las 13 semanas anteriores su nivel es 0 (42 filas de los lotes,
+entre ellas esas 2), así que en esas 2 filas pide lo mismo que los modelos que no tienen previsión.
+
 Después, copiar `experiments/cache/phase4/` al Mac. El análisis (método de agregación por calibración,
 percentil de validación y costes por lote) lo hace el cuaderno 05 con las mismas funciones que los
 clásicos.
