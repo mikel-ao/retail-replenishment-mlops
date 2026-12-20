@@ -23,19 +23,30 @@ def load_classical(name: str, fe: pd.DataFrame, path) -> pd.DataFrame:
     return K.attach(fc, fe)
 
 
-def classical_decisions(a: pd.DataFrame, df, fe) -> dict:
-    """Método por calibración y percentil por coste, en la validación."""
+def classical_decisions(a: pd.DataFrame, df, fe, extend: bool = False) -> dict:
+    """Método por calibración y percentil por coste, en la validación. Con `extend`, si el mínimo cae
+    en el borde inferior de la rejilla se añaden percentiles de 0,05 en 0,05 hacia abajo (hasta 0,30)
+    hasta que el mínimo quede dentro: la decisión sigue siendo solo de validación."""
     vweeks = validation_weeks()
-    offs = K.offsets(a, vweeks + stream_weeks(), V.GRID)
+    grid = list(V.GRID)
+    offs = K.offsets(a, vweeks + stream_weeks(), grid + list(V.EXTENSION))
     val = a[a["week"].isin(vweeks)]
     calib = {m: coverage(val["y3"], K.target_levels(val, offs[m], C.CRITICAL_RATIO)) for m in "abc"}
     method = min(calib, key=lambda m: abs(calib[m] - C.CRITICAL_RATIO))
     rows = {}
-    for p in V.GRID:
+
+    def run(p):
         S = K.target_levels(val, offs[method], p)
-        played = V.play(S, df, fe, vweeks)
-        rows[p] = {**V.cost_summary(S, df, fe, vweeks), **V.dwell(played)}
-    val_costs = pd.DataFrame(rows).T
+        rows[p] = {**V.cost_summary(S, df, fe, vweeks), **V.dwell(V.play(S, df, fe, vweeks))}
+
+    for p in grid:
+        run(p)
+    for p in V.EXTENSION:
+        best = min(rows, key=lambda q: rows[q]["cost"])
+        if not extend or best != min(rows):
+            break
+        run(p)
+    val_costs = pd.DataFrame(rows).T.sort_index()
     return {"calibration": calib, "method": method, "offsets": offs[method], "validation": val_costs,
             "p_star": V.choose_percentile(val_costs["cost"])}
 

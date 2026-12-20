@@ -154,34 +154,41 @@ class Hybrid:
         return pd.concat(parts).sort_index()
 
 
-def _season(df) -> pd.Series:
-    """Factores estacionales por semana ISO, con el histórico anterior a los lotes (como policy.py)."""
-    hist = df[df["week"] < C.STREAM_START]
+def _season(df, season_end: pd.Timestamp = C.STREAM_START) -> pd.Series:
+    """Factores estacionales por semana ISO con el histórico anterior a `season_end` (en policy.py, a
+    STREAM_START; en la validación de 2022, a su primera semana, para no mirar después)."""
+    hist = df[df["week"] < season_end]
     per_week = hist.groupby("week")["demand_obs"].mean()
     season = per_week.groupby(per_week.index.isocalendar().week.astype(int)).mean()
     return (season / season.mean()).reindex(range(1, 54)).fillna(1.0)
 
 
-def benchmark_levels(df, weeks, info_lag: int = 1) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Benchmark de VN2 con la última semana de ventas conocida en t - `info_lag`.
-    info_lag=1 es policy.benchmark_order_up_to (lo que se sabe al pedir según VN2);
-    info_lag=3 le da la misma información que las variables del híbrido.
-    Devuelve (nivel objetivo de 4 semanas, previsión media de la semana t), series × semanas."""
-    season = _season(df)
+def benchmark_levels(df, weeks, info_lag: int = 1, coverage: int = policy.COVERAGE,
+                     season_end: pd.Timestamp = C.STREAM_START, steps: int = 0):
+    """Benchmark de VN2 con la última semana de ventas conocida en t - `info_lag` y nivel objetivo de
+    `coverage` semanas de previsión. info_lag=1, coverage=4 es policy.benchmark_order_up_to.
+    Devuelve (nivel objetivo, previsión media de la semana t) como series × semanas y, con `steps` > 0,
+    también la previsión de cada una de las `steps` semanas desde t (lista de matrices)."""
+    season = _season(df, season_end)
     iso = lambda ws: season.loc[pd.DatetimeIndex(ws).isocalendar().week.astype(int).values].to_numpy()  # noqa: E731
     all_weeks = sorted(df["week"].unique())
     dem = df.pivot_table(index=C.ID_COLS, columns="week", values="demand_obs", aggfunc="first", observed=True
                          ).reindex(columns=all_weeks)
     deseason = dem / iso(all_weeks)
-    S, mean = {}, {}
+    S, mean, per_step = {}, {}, [{} for _ in range(steps)]
     for k in weeks:
         last = k - pd.Timedelta(weeks=info_lag)
         past = [w for w in all_weeks if last - pd.Timedelta(weeks=policy.MA_WEEKS - 1) <= w <= last]
         base = deseason[past].mean(axis=1, skipna=True).fillna(0)
-        S[k] = base * iso(pd.date_range(k, periods=policy.COVERAGE, freq="7D")).sum()
-        mean[k] = base * iso([k])[0]
-    return (pd.DataFrame(S).reindex(columns=weeks).fillna(0.0),
-            pd.DataFrame(mean).reindex(columns=weeks).fillna(0.0))
+        f = iso(pd.date_range(k, periods=max(coverage, steps), freq="7D"))
+        S[k] = base * f[:coverage].sum()
+        mean[k] = base * f[0]
+        for h in range(steps):
+            per_step[h][k] = base * f[h]
+    out = (pd.DataFrame(S).reindex(columns=weeks).fillna(0.0), pd.DataFrame(mean).reindex(columns=weeks).fillna(0.0))
+    if steps:
+        return (*out, [pd.DataFrame(d).reindex(columns=weeks).fillna(0.0) for d in per_step])
+    return out
 
 
 class Benchmark:
@@ -189,12 +196,15 @@ class Benchmark:
     que el híbrido."""
     info: dict = {}
 
-    def __init__(self, df, info_lag: int = 1, name: str | None = None):
-        self.df, self.info_lag = df, info_lag
+    def __init__(self, df, info_lag: int = 1, name: str | None = None, coverage: int = policy.COVERAGE,
+                 season_end: pd.Timestamp = C.STREAM_START):
+        self.df, self.info_lag, self.coverage, self.season_end = df, info_lag, coverage, season_end
         self.name = name or ("benchmark" if info_lag == 1 else f"benchmark (t-{info_lag})")
+        if coverage != policy.COVERAGE:
+            self.name += f" ({coverage} semanas)"
 
     def target_levels(self, fe, order_weeks) -> pd.DataFrame:
-        S, mean = benchmark_levels(self.df, list(order_weeks), self.info_lag)
+        S, mean = benchmark_levels(self.df, list(order_weeks), self.info_lag, self.coverage, self.season_end)
         rows = fe[fe["week"].isin(order_weeks)]
         return pd.DataFrame({"S": _lookup(S, rows), "mean": _lookup(mean, rows)}, index=rows.index).fillna(0.0)
 

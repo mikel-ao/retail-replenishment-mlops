@@ -636,6 +636,197 @@ pd.DataFrame(diag).T.round(3)
 # - **La previsión media no decide.** El WAPE de los clásicos (0,60-0,74) no está lejos del del híbrido
 #   (0,55), pero la forma de la distribución (el cuantil de 3 semanas) es lo que fija el coste.
 
+# %% [markdown]
+# ## 9. El benchmark con las mismas oportunidades
+#
+# El híbrido ha podido elegir su percentil en la validación; el benchmark, no. Para que la comparación
+# sea justa se le dan las mismas oportunidades (`experiments/zoo/benchmark_fair.py`), siempre con
+# información hasta *t-1* y con los factores estacionales de la validación calculados solo con datos
+# anteriores al 10-10-2022:
+#
+# 1. **Semanas de cobertura** (4 en VN2), elegidas en la rejilla 2-6 por coste de validación.
+# 2. **Percentil sobre su previsión**: la previsión semanal del benchmark pasa por el mismo tratamiento
+#    que los clásicos de la fase 1 (residuos empíricos, método por calibración y percentil por coste).
+#
+# **Regla añadida después de la fase 1**: si el percentil de menor coste de validación cae en el borde
+# inferior de la rejilla (0,60), se amplía hacia abajo de 0,05 en 0,05 hasta que quede dentro. Le
+# ocurre al benchmark con percentil (elige 0,55) y a la estacional ingenua (que con la ampliación sigue
+# en 0,60). Se introdujo tras ver los resultados de la fase 1, pero la decisión sigue siendo solo de
+# validación.
+
+# %%
+from experiments.zoo import benchmark_fair as B  # noqa: E402
+
+cov_val = B.coverage_validation(df, fe1)
+cov_star = int(cov_val["cost"].idxmin())
+print("Semanas de cobertura elegidas en validación:", cov_star)
+display(cov_val[["cost", "holding", "shortage", "fill_rate"]].round(1))  # noqa: F821
+bfc = pd.read_parquet(P1 / "benchmark_prevision.parquet")
+ba = K.attach(bfc, fe1)
+bdec = F.classical_decisions(ba, df, fe1, extend=True)
+print("Benchmark + percentil · calibración:", {k: round(v, 3) for k, v in bdec["calibration"].items()},
+      "· método", bdec["method"], "· percentil", bdec["p_star"])
+bdec["validation"][["cost", "coverage", "W"]].round(3)
+
+# %%
+bench_fair = pd.concat([
+    harness.evaluate(harness.forecast_target_levels(hr.Benchmark(df, coverage=cov_star), fe1, weeks), df, fe1),
+    F.classical_stream("benchmark + percentil", ba, bdec, df, fe1),
+], ignore_index=True)
+hy3 = pd.read_csv(P1 / "hibrido_lotes_costes_lag3.csv")
+cmp_b = {}
+for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lotes 14-17")):
+    col = {}
+    for name, r in (("benchmark publicado (4 semanas)", res_pub[res_pub["model"] == "benchmark"]),
+                    (f"benchmark ({cov_star} semanas, validación)", bench_fair[bench_fair["model"].str.contains("semanas")]),
+                    ("benchmark + percentil (validación)", bench_fair[bench_fair["model"] == "benchmark + percentil (p validación)"])):
+        col[name] = r[r["batch"].between(lo, hi)]["cost"].sum()
+    for name, r in (("híbrido retardo 3, p 0,65 (10 semillas)", hy3[hy3["model"] == "sistema (retardo 3) (p validación)"]),
+                    ("híbrido retardo 1, p 0,65 (10 semillas)", hy_res[hy_res["model"] == "sistema (retardo 1) (p validación)"])):
+        t = r[r["batch"].between(lo, hi)].groupby("seed")["cost"].sum()
+        col[name] = t.mean()
+        col[name + " ±"] = t.std()
+    cmp_b[lab] = col
+pd.DataFrame(cmp_b).round(0)
+
+# %% [markdown]
+# **Con las mismas oportunidades, el benchmark empata con el mejor híbrido.** Eligiendo en la validación
+# sus semanas de cobertura (3 en vez de 4), el benchmark baja de 57.870 € a **51.823 €**. El mejor
+# híbrido (retardo 3, percentil 0,65) cuesta 52.227 ± 198 €: ~400 € más, por debajo del umbral de ruido de
+# 500 €. No se puede decir que el híbrido gane al benchmark. En 2023 (lotes 1-13) el híbrido va ~280 €
+# por delante; en enero-abril de 2024 (lotes 14-17) el benchmark le saca ~680 €. El benchmark con
+# percentil sobre su previsión (0,55) queda en 53.527 €, peor que con solo cambiar la cobertura.
+#
+# Bajar la cobertura de 4 a 3 semanas es la versión del benchmark de lo mismo que el percentil hace en
+# el híbrido: pedir menos de lo que «toca» por un ratio crítico de una sola semana.
+
+# %% [markdown]
+# ## 10. Descomposición completa del híbrido: percentil, retardo y reentrenamiento
+#
+# Todo entrenado en Linux con 10 semillas; cada efecto se mide emparejando semillas (misma semilla en
+# las dos variantes). Percentil de validación: 0,65 con los dos retardos.
+
+# %%
+hy_all = pd.concat([hy_res, hy3], ignore_index=True)
+tot_h = hy_all.pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+
+
+def effect(a, b, data=tot_h):
+    d = data[b] - data[a]
+    return {"efecto medio (€)": d.mean(), "± (€)": d.std(), "mejora en % de semillas": (d < 0).mean()}
+
+
+Sx = lambda lag, lab: f"sistema (retardo {lag}) (p {lab})"  # noqa: E731
+Zx = lambda lag, lab: f"congelado (retardo {lag}) (p {lab})"  # noqa: E731
+eff = {
+    "percentil 0,833 → 0,65 (retardo 3)": effect(Sx(3, "0,83"), Sx(3, "validación")),
+    "percentil 0,833 → 0,65 (retardo 1)": effect(Sx(1, "0,83"), Sx(1, "validación")),
+    "retardo 3 → 1 (p 0,833)": effect(Sx(3, "0,83"), Sx(1, "0,83")),
+    "retardo 3 → 1 (p 0,65)": effect(Sx(3, "validación"), Sx(1, "validación")),
+    "reentrenamiento (retardo 3, p 0,65)": effect(Zx(3, "validación"), Sx(3, "validación")),
+    "reentrenamiento (retardo 1, p 0,65)": effect(Zx(1, "validación"), Sx(1, "validación")),
+}
+display(tot_h.agg(["mean", "std"]).T.round(0))  # noqa: F821
+pd.DataFrame(eff).T.round(2)
+
+# %% [markdown]
+# - **Percentil**: −8.600 a −8.900 €, con todas las semillas. Es, con diferencia, el efecto mayor.
+# - **Retardo**: no aporta. Pasar de *t-3* a *t-1* cuesta +316 ± 455 € con el percentil de validación
+#   (mejora solo en 3 de 10 semillas): ruido.
+# - **Reentrenamiento**: −1.400 a −1.900 € con el percentil de validación, con todas las semillas. Con
+#   0,833 el reentrenamiento parecía valer mucho más (−6.400 €), porque el congelado con 0,833 acumula
+#   mucho stock y los reentrenos lo corrigen en parte.
+# - **Entorno** (sección 3): entrenar en el Mac o en Linux movía el coste del sistema publicado unos
+#   miles de euros con 0,833; con el percentil de validación todas las variantes se comprimen y la
+#   desviación entre semillas baja (198-381 € frente a 609-1.103 €).
+
+# %% [markdown]
+# ## 11. Fase 2 · Modelos preentrenados zero-shot
+#
+# Chronos-2 (`amazon/chronos-2`, chronos-forecasting 3.0.0), TiRex (`NX-AI/TiRex`, tirex-ts 1.4.2) y
+# TimesFM 2.5 (`google/timesfm-2.5-200m-pytorch`, paquete timesfm 3.0.2), en el Mac en CPU, un modelo por
+# proceso (`experiments/phase2_runs.py`). Sin reentrenar: en cada semana de pedido reciben la demanda de
+# cada serie hasta *t-1*, con las roturas como NaN (TimesFM las interpola él mismo). Dos ejecuciones del
+# mismo modelo dan resultados idénticos (diferencia máxima 0 en los tres).
+#
+# Del cuantil por paso al de la suma de 3 semanas: (a) muestreo independiente por paso o (b) suma de
+# cuantiles, elegido por calibración en la validación; percentil por coste de validación (con la misma
+# regla de ampliación de la rejilla). TiRex y TimesFM solo dan los deciles 0,1-0,9; Chronos-2, 21 niveles.
+#
+# *TiRex: Built with technology from NXAI* (licencia NXAI Community; ver la sección final).
+
+# %%
+from experiments.zoo import pretrained as PT  # noqa: E402
+
+P2 = ROOT / "experiments" / "cache" / "phase2"
+pt_fc, pt_dec, pt_res = {}, {}, []
+for name in ("chronos2", "tirex", "timesfm25", "chronos2_cov"):
+    pt_fc[name] = pd.read_parquet(P2 / f"{name}.parquet")
+    pt_dec[name] = PT.decisions(pt_fc[name], df, fe1)
+    pt_res.append(PT.stream(name, pt_fc[name], pt_dec[name], df, fe1))
+pt_res = pd.concat(pt_res, ignore_index=True)
+secs = {n: f.groupby("week")["seconds"].first().mean() for n, f in pt_fc.items()}
+pd.DataFrame({n: {**{f"cobertura ({m})": c for m, c in d["calibration"].items()}, "método": d["method"],
+                  "percentil": d["p_star"], "s por semana (599 series)": secs[n]} for n, d in pt_dec.items()}).T
+
+# %%
+pd.DataFrame({n: d["validation"]["cost"] for n, d in pt_dec.items()}).round(0)
+
+# %% [markdown]
+# **Variante con covariables.** Se aplica solo al mejor modelo que las admite, elegido por coste de
+# validación (no por los lotes). TiRex tiene el menor coste de validación (12.088 €) pero no admite
+# covariables; de los que sí, Chronos-2 (12.261 €) y TimesFM 2.5 (12.270 €) empatan, y Chronos-2 las trata
+# de forma nativa. `chronos2_cov` recibe el calendario (semana del año y festivos, conocidos también
+# para *t*, *t+1* y *t+2*) y la jerarquía de producto y tienda (categóricas, constantes por serie).
+
+# %%
+def pt_table(lo=1, hi=17):
+    r = pt_res[pt_res["batch"].between(lo, hi)]
+    return r.groupby("model", sort=False).agg(coste=("cost", "sum"), almacenaje=("holding", "sum"),
+                                              roturas=("shortage", "sum"), cobertura=("coverage", "mean"),
+                                              S_y3=("s_over_y3", "mean"), wape=("wape", "mean"))
+
+
+print("Lotes 1-17"); display(pt_table().round(3))  # noqa: F821
+print("Lotes 14-17"); display(pt_table(14, 17).round(3))  # noqa: F821
+
+# %%
+tot_pt = pt_res.groupby("model")["cost"].sum()
+ref_h = {lab: hy3[hy3["model"] == f"sistema (retardo 3) (p {lab})"].groupby("seed")["cost"].sum().mean()
+         for lab in ("0,83", "validación")}
+ref_z = {lab: hy3[hy3["model"] == f"congelado (retardo 3) (p {lab})"].groupby("seed")["cost"].sum().mean()
+         for lab in ("0,83", "validación")}
+pt_dec_tab = {}
+for n in ("chronos2", "chronos2_cov", "tirex", "timesfm25"):
+    c83, cst = tot_pt[f"{n} (p 0,83)"], tot_pt[f"{n} (p validación)"]
+    pt_dec_tab[n] = {"p elegido": pt_dec[n]["p_star"], "coste con 0,833": c83, "coste con p elegido": cst,
+                     "efecto del percentil": cst - c83,
+                     "frente al congelado r3 (mismo p)": cst - ref_z["validación"],
+                     "frente al sistema r3 (mismo p)": cst - ref_h["validación"],
+                     "frente al congelado r3 con 0,833": c83 - ref_z["0,83"]}
+pd.DataFrame(pt_dec_tab).T.round(2)
+
+# %% [markdown]
+# **Lectura de la fase 2**
+#
+# - **Mejor previsión media, peores euros.** Los tres preentrenados tienen el mejor WAPE de toda la
+#   comparativa (0,544-0,548, frente a 0,55-0,56 del híbrido), sin haber visto nunca VN2. Pero con su
+#   percentil de validación cuestan 60.158 € (Chronos-2), 61.251 € (TimesFM 2.5) y 61.271 € (TiRex): unos
+#   6.000-7.100 € más que el híbrido congelado de retardo 3 y 8.300-9.400 € más que el benchmark con 3
+#   semanas de cobertura. La forma de la distribución de 3 semanas (lo que decide el pedido) les sale peor.
+# - **¿Congelado o sistema?** Ni lo uno ni lo otro: con el mismo percentil quedan por detrás de los dos.
+#   Con 0,833 (71.711-86.481 €) también cuestan más que el congelado de retardo 3 entrenado en Linux
+#   (67.222 €). Como ya reciben el contexto actualizado cada semana, no hay variante de «actualizar solo
+#   el contexto» que probar: ese es su uso normal.
+# - **Las covariables ayudan, pero no bastan.** Chronos-2 con calendario y jerarquía baja a 57.761 €
+#   (−2.400 € frente a sin covariables), al nivel del benchmark publicado y aún ~5.900 € por encima del
+#   benchmark con 3 semanas. A cambio tarda 106 s por semana de pedido en CPU, frente a 6 s.
+# - **Cómputo en CPU (599 series por semana de pedido)**: Chronos-2 6 s, TimesFM 2.5 40 s, TiRex 66 s
+#   (rellena cada serie hasta 2.048 semanas y recorre los 64 parches de uno en uno); memoria máxima
+#   1,8-2,1 GB por proceso. El híbrido entrena en ~5 s por versión y predice en milisegundos.
+# - El mismo patrón que en la fase 1: con 0,833 todos se disparan y el percentil de validación (0,70-0,75)
+#   les quita 10.000-26.000 €.
+
 # %%
 res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
 res_mac.to_csv(ROOT / "experiments" / "cache" / "fase0_mac.csv", index=False)

@@ -12,6 +12,7 @@ Pasos:
   ventas            Croston SBA con las ventas tal cual (roturas = venta), solo hasta la validación
   hibrido-val       híbrido de retardo 1: S de cada percentil de la rejilla en las 3 ventanas de
                     validación, 10 semillas (cada ventana reentrena con lo anterior a su inicio)
+  (con --retardo 3, los dos pasos del híbrido se hacen con el retardo publicado)
   hibrido-lotes P   híbrido de retardo 1 en los 17 lotes con el percentil P (0.83 = 1/1,2), 10 semillas, con las
                     mismas versiones y promociones que su ejecución a 0,83 (el modelo cuantílico no
                     interviene en la monitorización, así que las decisiones son las mismas)
@@ -42,9 +43,9 @@ from retail.pipeline import batches  # noqa: E402
 
 OUT = hr.CACHE / "phase1"
 SEEDS = [42, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-LAG = CONTEXT_LAG
+LAG = CONTEXT_LAG            # retardo del híbrido; `--retardo 3` para el publicado (los clásicos, siempre t-1)
 VAL_START = validation_weeks()[0]
-CAL_START = VAL_START - pd.Timedelta(weeks=LAG + C.HORIZON - 1 + K.CAL_WEEKS - 1)
+CAL_START = VAL_START - pd.Timedelta(weeks=CONTEXT_LAG + C.HORIZON - 1 + K.CAL_WEEKS - 1)
 MODELS = ["croston_sba", "tsb", "seasonal_naive", "ets"]
 
 
@@ -127,6 +128,11 @@ def hibrido_lotes(df, fe, p: float):
 
 
 def main(args):
+    global LAG
+    if "--retardo" in args:
+        i = args.index("--retardo")
+        LAG = int(args[i + 1])
+        args = args[:i] + args[i + 2:]
     df, _ = harness.dataset()
     fe = lagged.build_features(df, LAG)
     step = args[0]

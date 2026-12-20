@@ -20,6 +20,8 @@ from .protocol import coverage, validation_weeks
 
 # Rejilla de percentiles; C.CRITICAL_RATIO (1/1,2 = 0,8333) es el ratio crítico de un periodo, el publicado
 GRID = (0.60, 0.65, 0.70, 0.75, 0.80, C.CRITICAL_RATIO, 0.85)
+# Ampliación hacia abajo, solo si el mínimo de validación cae en el borde (phase1.classical_decisions)
+EXTENSION = (0.55, 0.50, 0.45, 0.40, 0.35, 0.30)
 
 
 def initial_state_at(df: pd.DataFrame, start: pd.Timestamp, index) -> dict:
