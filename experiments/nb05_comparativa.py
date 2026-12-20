@@ -861,6 +861,10 @@ pd.DataFrame(pt_dec_tab).T.round(2)
 # la cambia. Mismo protocolo: producción simulada con las reglas de `pipeline.py` (cada variante decide
 # sus reentrenamientos y promociones), percentil elegido solo en la validación de 2022, 10 semillas, todo
 # en la imagen de Airflow.
+#
+# **Nota de honestidad.** Esta variable se probó *después* de ver los malos resultados del híbrido en
+# enero-abril de 2024 (secciones 6, 8 y 9): es una hipótesis planteada a posteriori. Por eso su resultado
+# se juzga solo con el protocolo completo, sin ajustar nada a la vista de los lotes.
 
 # %%
 from experiments.zoo import peak  # noqa: E402
@@ -908,11 +912,23 @@ for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lote
 pd.DataFrame(rows3).T
 
 # %% [markdown]
+# **Resultado (protocolo): la variable empeora el coste.**
+#
+# - El híbrido con «semanas desde el pico» elige en la validación el percentil 0,70 (sin la variable,
+#   0,65; las dos curvas son casi planas entre 0,65 y 0,70) y cuesta **53.283 ± 415 €**, frente a
+#   52.227 ± 198 € sin la variable: **+1.056 € con la misma semilla, peor en 10 de 10**. No baja del
+#   benchmark de 3 semanas (51.823 €) con ninguna semilla.
+# - **Enero-abril de 2024 (lotes 14-17)** también empeora: 11.518 € frente a 10.865 € (+653 €, peor en
+#   10 de 10), y la distancia al benchmark (10.184 €) crece en vez de cerrarse. Sube el stock (S/y3 1,29
+#   frente a 1,20).
+
+# %% [markdown]
 # ### 12.1 Diagnóstico (no elegible): la variable con el mismo percentil
 #
-# Con el protocolo, la variante con pico elige 0,70 y la de sin pico 0,65, así que la comparación anterior
-# mezcla dos cosas. Para separarlas, solo como diagnóstico (no cambia ninguna decisión), las dos con el
-# mismo percentil: 0,833 (producción simulada) y 0,65.
+# **No es un resultado de la comparativa ni cambia ninguna decisión.** Solo sirve para entender el de
+# arriba: con el protocolo, la variante con pico elige 0,70 y la de sin pico 0,65, así que la diferencia
+# mezcla la variable y el percentil. Aquí las dos con el mismo percentil: 0,833 (producción simulada) y
+# 0,65.
 
 # %%
 p65 = pd.read_csv(P1 / "hibrido_lotes_costes_lag3pico_p065.csv")
@@ -931,20 +947,12 @@ for lab, a, b in (("p 0,833", prod3[prod3["model"] == "sistema (retardo 3)"],
 pd.DataFrame(diag3).T.round(1)
 
 # %% [markdown]
-# **Lectura de la fase 3**
-#
-# - **Con el protocolo, la variable empeora el resultado.** El híbrido con «semanas desde el pico» elige en
-#   la validación el percentil 0,70 (sin la variable, 0,65; las dos curvas son casi planas entre 0,65 y
-#   0,70) y cuesta **53.283 ± 415 €**, frente a 52.227 ± 198 € sin la variable: +1.056 € con la misma
-#   semilla, peor en las 10. No baja del benchmark de 3 semanas (51.823 €) con ninguna semilla.
-# - **Enero-abril de 2024 (lotes 14-17)** también empeora: 11.518 € frente a 10.865 € (+653 €, peor en
-#   las 10), y la distancia al benchmark (10.184 €) crece en vez de cerrarse. Sube el stock (S/y3 1,29
-#   frente a 1,20).
-# - **La variable, aislada, aporta poco** (diagnóstico 12.1, no elegible): con el mismo percentil ahorra
-#   ~600 € con 0,833 (con las 10 semillas) y ~135 € con 0,65 (8 de 10, dentro del ruido); en enero-abril,
-#   ~150 €. Ni en el mejor caso se acerca a los ~680 € que el benchmark saca al híbrido en esos lotes.
-# - El exceso de enero ya lo resolvía casi todo el percentil (sección 8); lo que queda frente al benchmark
-#   de 3 semanas no lo explica la distancia al pico de la temporada.
+# Con el mismo percentil, la variable ahorra ~600 € con 0,833 (con las 10 semillas) y ~135 € con 0,65
+# (8 de 10, dentro del ruido); en enero-abril, ~150 €. Es un efecto pequeño, menor que lo que cuesta el
+# cambio de percentil que la propia validación elige para esta variante, y ni en el mejor caso se acerca a
+# los ~680 € que el benchmark saca al híbrido en enero-abril. El exceso de enero ya lo resolvía casi todo
+# el percentil (sección 8); lo que queda frente al benchmark de 3 semanas no lo explica la distancia al
+# pico de la temporada.
 
 # %% [markdown]
 # ## 13. Fase 4 · Kumo Forecast (NVIDIA), añadido al final

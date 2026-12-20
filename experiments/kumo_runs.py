@@ -2,13 +2,16 @@
 
     export KUMO_DIR=~/src/Kumo-TS/Kumo-Forecast        # repositorio de NVIDIA (contiene model.py)
     python experiments/kumo_runs.py prueba              # 2 semanas de pedido y 1 época: instalación y tiempos
+    python experiments/kumo_mascara.py                  # ¿la máscara cambia algo frente al relleno a ceros?
     python experiments/kumo_runs.py comprobar           # dos entrenamientos iguales → ¿mismas previsiones?
     python experiments/kumo_runs.py congelado           # cabeza entrenada una vez (antes del primer lote)
     python experiments/kumo_runs.py sistema             # cabeza reentrenada al empezar cada lote
 
-Resultados en experiments/cache/phase4/: kumo_<variante>.parquet (formato de los clásicos) y
-kumo_<variante>_entrenamientos.csv. El análisis (percentil de validación y costes) se hace luego en el
-Mac con el cuaderno 05, igual que para los clásicos.
+Resultados en experiments/cache/phase4/: kumo_<variante>.parquet (formato de los clásicos),
+kumo_<variante>_entrenamientos.csv y kumo_<variante>_mascara.csv (porcentaje de puntos enmascarados).
+La máscara es la misma al entrenar la cabeza y al predecir: las dos usan kumo.windows.
+El análisis (percentil de validación y costes) se hace luego en el Mac con el cuaderno 05, igual que para
+los clásicos.
 """
 import os
 import sys
@@ -25,6 +28,7 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from experiments.kumo_mascara import mask_stats  # noqa: E402
 from experiments.zoo import harness, kumo, lagged  # noqa: E402
 from experiments.zoo import hybrid_replay as hr  # noqa: E402
 from experiments.zoo.classical import CAL_WEEKS  # noqa: E402
@@ -73,6 +77,17 @@ def main(args):
             torch.cuda.empty_cache()
         print(f"máx. |Δ| entre dos entrenamientos = {np.abs(res[0] - res[1]).max():.3g}")
     elif step in ("congelado", "sistema"):
+        mat = kumo.demand_matrix(fe)
+        stats = []
+        for label, origins, target in (
+                ("entrenamiento (todo lo anterior al último lote)",
+                 kumo.training_origins(mat, C.STREAM_END - pd.Timedelta(weeks=3)), True),
+                ("predicción (2022 y lotes)", list(pd.date_range(CAL_START, C.STREAM_END, freq="7D")), False)):
+            _, M, _, _ = kumo.windows(mat, origins, with_target=target)
+            stats.append({"muestras": label, "n": len(M), **mask_stats(M)})
+        stats = pd.DataFrame(stats)
+        stats.to_csv(OUT / f"kumo_{step}_mascara.csv", index=False)
+        print(stats.round(2).to_string(index=False), flush=True)
         t0 = time.time()
         tab, trainings = kumo.run(fe, step, CAL_START)
         tab.to_parquet(OUT / f"kumo_{step}.parquet")

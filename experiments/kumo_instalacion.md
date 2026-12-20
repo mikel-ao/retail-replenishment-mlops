@@ -91,11 +91,36 @@ pip install -r requirements-kumo.txt     # resto de dependencias (pandas < 3, ml
 ## 6. Ejecución (en este orden)
 
 ```bash
-python experiments/kumo_runs.py prueba       # instalación, GPU y tiempos con 2 semanas de pedido
-python experiments/kumo_runs.py comprobar    # dos entrenamientos con la misma semilla → ¿iguales?
-python experiments/kumo_runs.py congelado    # cabeza entrenada una vez (datos anteriores al 02-01-2023)
-python experiments/kumo_runs.py sistema      # cabeza reentrenada al empezar cada uno de los 17 lotes
+python experiments/kumo_runs.py prueba       # 1. instalación, GPU y tiempos con 2 semanas de pedido
+python experiments/kumo_mascara.py           # 2. máscara frente a relleno a ceros (20 series con huecos)
+python experiments/kumo_runs.py comprobar    # 3. dos entrenamientos con la misma semilla → ¿iguales?
+python experiments/kumo_runs.py congelado    # 4. cabeza entrenada una vez (datos anteriores al 02-01-2023)
+python experiments/kumo_runs.py sistema      # 5. cabeza reentrenada al empezar cada uno de los 17 lotes
 ```
+
+**Paso 2, la máscara de las roturas (desviación del uso de serie de Kumo).** Kumo rellena los valores
+nulos con ceros; su alternativa para datos con huecos (`handle_missingness=True`) carga otro checkpoint,
+incompatible con entrenar nuestra cabeza. Aquí las semanas sin stock van con `input_mask = 0`, para no
+tratarlas como demanda cero. Según el código de MOMENT en Kumo-Forecast (`backbone.py`, `forecast()`):
+
+- **Normalización (RevIN):** la media y la desviación de cada serie se calculan solo con los puntos con
+  máscara 1, así que los huecos interiores no cuentan, igual que el relleno inicial.
+- **Valores:** después de normalizar se normalizan *todos* los puntos y los NaN pasan a 0. Un hueco
+  pasado como 0 con máscara 0 (lo que hace `kumo.windows` ahora) entra en el parche como −media/desviación;
+  pasado como NaN entraría como la media de la serie. El embedding de los parches no usa la máscara al
+  prever (`mask=torch.ones_like(...)`).
+- **Atención por parches:** el encoder trabaja con parches de 8 semanas y un parche solo entra en la
+  atención si sus 8 puntos tienen máscara 1. Un parche **parcialmente** enmascarado (una sola rotura)
+  queda fuera de la atención entero, como si no tuviera datos; aun así su salida del encoder llega a la
+  cabeza, que aplana todos los parches.
+
+`kumo_mascara.py` compara, con la misma cabeza y semilla, tres formas de pasar los huecos («mascara»,
+«mascara_nan» y «ceros») en las 20 series con más roturas y **se detiene con error si «mascara» y «ceros»
+dan previsiones idénticas**: en ese caso no hay que lanzar los pasos 4 y 5.
+
+En la ejecución completa (pasos 4 y 5) la máscara es la misma al entrenar la cabeza y al predecir (las dos
+usan `kumo.windows`), y `kumo_<variante>_mascara.csv` registra el porcentaje de puntos enmascarados
+(huecos sobre los puntos con historia, relleno inicial, parches con algún hueco y total).
 
 Después, copiar `experiments/cache/phase4/` al Mac. El análisis (método de agregación por calibración,
 percentil de validación y costes por lote) lo hace el cuaderno 05 con las mismas funciones que los
