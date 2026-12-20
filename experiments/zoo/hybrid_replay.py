@@ -41,25 +41,62 @@ def champion_of_batch() -> dict[int, int]:
     return out
 
 
-def train_version(df, fe, cutoff: pd.Timestamp, feature_fn=None):
-    """Prophet + XGBoost media + XGBoost cuantílico con lo anterior a `cutoff` (como promote())."""
-    comp = hybrid.fit_prophet_components(df, cutoff)
-    fx = hybrid.add_prophet_features(fe, comp)
+_COMP: dict = {}
+
+
+def prophet_components(df, cutoff: pd.Timestamp) -> pd.DataFrame:
+    """Componentes de Prophet con lo anterior a `cutoff`. No dependen de la semilla de XGBoost (el ajuste
+    de Prophet es una optimización determinista), así que se calculan una vez por corte."""
+    key = pd.Timestamp(cutoff)
+    if key not in _COMP:
+        _COMP[key] = hybrid.fit_prophet_components(df, key)
+    return _COMP[key]
+
+
+def train_version(df, fe, cutoff: pd.Timestamp, feature_fn=None, seed: int | None = None):
+    """Prophet + XGBoost media + XGBoost cuantílico con lo anterior a `cutoff` (como promote()).
+    Con `seed`, ambos XGBoost usan esa semilla; el cuantílico se entrena con las mismas filas que
+    models.fit_quantile (objetivo y3 completo antes del corte)."""
+    fx = hybrid.add_prophet_features(fe, prophet_components(df, cutoff))
     if feature_fn is not None:
         fx = feature_fn(fx)
     train = fx[fx["week"] < cutoff]
-    model = models.fit_xgb(train)
-    q_model = models.fit_quantile(fx, cutoff, model.features_)
+    if seed is None:
+        model = models.fit_xgb(train)
+        q_model = models.fit_quantile(fx, cutoff, model.features_)
+    else:
+        model = models.fit_xgb(train, {"random_state": seed})
+        train_q = fx[fx["week"] <= cutoff - pd.Timedelta(weeks=C.HORIZON)]
+        q_model = models.fit_xgb(train_q, {**models.quantile_params(), "random_state": seed},
+                                 model.features_, target="y3")
     return model, q_model, fx
 
 
-def predict_version(df, fe, cutoff, rows_mask, feature_fn=None, tag: str = "hybrid") -> pd.DataFrame:
-    """S (cuantílico) y media para las filas de `rows_mask`, con caché en disco por corte y variante."""
-    path = CACHE / f"{tag}_{pd.Timestamp(cutoff).date()}.parquet"
+def local_env() -> str:
+    """Entorno de entrenamiento: plataforma + versión de XGBoost. En macOS y en Linux salen árboles
+    distintos con los mismos datos (cuaderno 05, §3), así que forma parte de la clave de la caché."""
+    import platform
+
+    import xgboost
+    return f"{platform.system().lower()}-xgb{xgboost.__version__}"
+
+
+def cache_path(tag: str, cutoff, seed: int | None, env: str | None = None) -> Path:
+    s = "" if seed is None else f"_s{seed}"
+    return CACHE / f"{tag}_{pd.Timestamp(cutoff).date()}{s}_{env or local_env()}.parquet"
+
+
+def predict_version(df, fe, cutoff, rows_mask, feature_fn=None, tag: str = "hybrid",
+                    seed: int | None = None, env: str | None = None) -> pd.DataFrame:
+    """S (cuantílico) y media para las filas de `rows_mask`, con caché en disco. Con `env` distinto del
+    local solo se lee de la caché (entrenado en otro entorno, p. ej. la imagen de Airflow)."""
+    path = cache_path(tag, cutoff, seed, env)
     if path.exists():
         return pd.read_parquet(path)
+    if env not in (None, local_env()):
+        raise FileNotFoundError(f"{path.name}: hay que entrenarlo en el entorno {env}")
     t0 = time.perf_counter()
-    model, q_model, fx = train_version(df, fe, cutoff, feature_fn)
+    model, q_model, fx = train_version(df, fe, cutoff, feature_fn, seed)
     r = fx[rows_mask]
     out = pd.DataFrame({"S": models.predict_xgb(q_model, r), "mean": models.predict_xgb(model, r)})
     out["seconds"] = time.perf_counter() - t0
@@ -87,11 +124,14 @@ def predict_registered(fe, version: int, rows_mask) -> pd.DataFrame:
 
 class Hybrid:
     """El híbrido. `retrain=True` es el sistema (champion de cada lote); `False`, el congelado (v1).
-    `source="registry"` usa los modelos registrados en MLflow; `"retrain"`, los reentrena aquí."""
+    `source="registry"` usa los modelos registrados en MLflow; `"retrain"`, los reentrena aquí.
+    `envs`: versión → entorno en el que se entrenó (por defecto, el local). Producción entrenó v1 en el
+    Mac (train_initial.py) y v2-v10 en la imagen de Airflow (Linux)."""
 
     def __init__(self, df, retrain: bool, source: str = "retrain", feature_fn=None, tag: str = "hybrid",
-                 name: str | None = None):
+                 name: str | None = None, seed: int | None = None, envs: dict[int, str] | None = None):
         self.df, self.retrain, self.source, self.feature_fn, self.tag = df, retrain, source, feature_fn, tag
+        self.seed, self.envs = seed, envs or {}
         self.name = name or ("sistema" if retrain else "congelado")
         self.info = {}
 
@@ -106,31 +146,55 @@ class Hybrid:
             if self.source == "registry":
                 pred = predict_registered(fe, v, mask)
             else:
-                pred = predict_version(self.df, fe, cutoffs[v], mask, self.feature_fn, self.tag)
+                pred = predict_version(self.df, fe, cutoffs[v], mask, self.feature_fn, self.tag, self.seed,
+                                      self.envs.get(v))
             secs += float(pred["seconds"].iloc[0])
             parts.append(pred.loc[fe.index[mask & fe["week"].isin(weeks)], ["S", "mean"]])
         self.info = {"versions": version_of, "train_seconds": secs}
         return pd.concat(parts).sort_index()
 
 
+def _season(df) -> pd.Series:
+    """Factores estacionales por semana ISO, con el histórico anterior a los lotes (como policy.py)."""
+    hist = df[df["week"] < C.STREAM_START]
+    per_week = hist.groupby("week")["demand_obs"].mean()
+    season = per_week.groupby(per_week.index.isocalendar().week.astype(int)).mean()
+    return (season / season.mean()).reindex(range(1, 54)).fillna(1.0)
+
+
+def benchmark_levels(df, weeks, info_lag: int = 1) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Benchmark de VN2 con la última semana de ventas conocida en t - `info_lag`.
+    info_lag=1 es policy.benchmark_order_up_to (lo que se sabe al pedir según VN2);
+    info_lag=3 le da la misma información que las variables del híbrido.
+    Devuelve (nivel objetivo de 4 semanas, previsión media de la semana t), series × semanas."""
+    season = _season(df)
+    iso = lambda ws: season.loc[pd.DatetimeIndex(ws).isocalendar().week.astype(int).values].to_numpy()  # noqa: E731
+    all_weeks = sorted(df["week"].unique())
+    dem = df.pivot_table(index=C.ID_COLS, columns="week", values="demand_obs", aggfunc="first", observed=True
+                         ).reindex(columns=all_weeks)
+    deseason = dem / iso(all_weeks)
+    S, mean = {}, {}
+    for k in weeks:
+        last = k - pd.Timedelta(weeks=info_lag)
+        past = [w for w in all_weeks if last - pd.Timedelta(weeks=policy.MA_WEEKS - 1) <= w <= last]
+        base = deseason[past].mean(axis=1, skipna=True).fillna(0)
+        S[k] = base * iso(pd.date_range(k, periods=policy.COVERAGE, freq="7D")).sum()
+        mean[k] = base * iso([k])[0]
+    return (pd.DataFrame(S).reindex(columns=weeks).fillna(0.0),
+            pd.DataFrame(mean).reindex(columns=weeks).fillna(0.0))
+
+
 class Benchmark:
-    """Benchmark de VN2 (policy.benchmark_order_up_to). Ojo: usa la demanda hasta t-1, no hasta t-3."""
-    name = "benchmark"
+    """Benchmark de VN2. `info_lag=1`: el publicado (ventas hasta t-1). `info_lag=3`: misma información
+    que el híbrido."""
     info: dict = {}
 
-    def __init__(self, df):
-        self.df = df
+    def __init__(self, df, info_lag: int = 1, name: str | None = None):
+        self.df, self.info_lag = df, info_lag
+        self.name = name or ("benchmark" if info_lag == 1 else f"benchmark (t-{info_lag})")
 
     def target_levels(self, fe, order_weeks) -> pd.DataFrame:
-        S = policy.benchmark_order_up_to(self.df, list(order_weeks))
-        # Previsión media de la semana t = nivel de 4 semanas × factor de t / suma de factores de t..t+3
-        hist = self.df[self.df["week"] < C.STREAM_START]
-        per_week = hist.groupby("week")["demand_obs"].mean()
-        season = per_week.groupby(per_week.index.isocalendar().week.astype(int)).mean()
-        season = (season / season.mean()).reindex(range(1, 54)).fillna(1.0)
-        f = lambda w: float(season.loc[int(pd.Timestamp(w).isocalendar().week)])  # noqa: E731
-        share = {w: f(w) / sum(f(w + pd.Timedelta(weeks=k)) for k in range(policy.COVERAGE)) for w in S.columns}
-        mean = S * pd.Series(share)
+        S, mean = benchmark_levels(self.df, list(order_weeks), self.info_lag)
         rows = fe[fe["week"].isin(order_weeks)]
         return pd.DataFrame({"S": _lookup(S, rows), "mean": _lookup(mean, rows)}, index=rows.index).fillna(0.0)
 

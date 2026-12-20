@@ -102,15 +102,27 @@ def published_costs() -> pd.DataFrame:
     return p.pivot_table(index="batch", columns="policy", values="cost")
 
 
-def check_reproduction(res: pd.DataFrame, names: dict[str, str], tol: float = 0.01) -> pd.DataFrame:
-    """Compara los costes por lote con los publicados. `names`: política publicada → modelo del arnés."""
+def check_reproduction(res: pd.DataFrame, names: dict[str, str]) -> pd.DataFrame:
+    """Compara los costes por lote con los publicados, al céntimo. `names`: política publicada → modelo.
+
+    Los costes son sumas de múltiplos de 0,2 € y 1 €, así que las diferencias de ~1e-13 son solo
+    redondeo de coma flotante: se comparan los importes redondeados a céntimos (iguales o no).
+    `attrs["ok_by_policy"]` dice qué política cuadra; `attrs["ok"]`, si cuadran todas; `attrs["max_abs_diff"]`,
+    la mayor diferencia en € (redondeada a céntimos) y `attrs["bad_batches"]`, los lotes que no cuadran."""
     pub = published_costs()
     ours = res.pivot_table(index="batch", columns="model", values="cost")
+    missing = [m for m in names.values() if m not in ours]
+    if missing:
+        raise KeyError(f"El resultado no tiene los modelos {missing}")
     cmp = pd.concat({p: pd.DataFrame({"publicado": pub[p], "arnés": ours[m]}) for p, m in names.items()}, axis=1)
+    if cmp.isna().any().any():
+        raise ValueError("Faltan lotes en el resultado o en los costes publicados")
     for p in names:
-        cmp[(p, "dif")] = cmp[(p, "arnés")] - cmp[(p, "publicado")]
+        cmp[(p, "dif")] = cmp[(p, "arnés")].round(2) - cmp[(p, "publicado")].round(2)
     cmp = cmp.sort_index(axis=1)
-    worst = cmp.xs("dif", axis=1, level=1).abs().max()
-    cmp.attrs["ok"] = bool((worst <= tol).all())
-    cmp.attrs["max_abs_diff"] = worst.to_dict()
+    dif = cmp.xs("dif", axis=1, level=1).round(2)
+    cmp.attrs["ok_by_policy"] = {p: bool((dif[p] == 0).all()) for p in names}
+    cmp.attrs["ok"] = all(cmp.attrs["ok_by_policy"].values())
+    cmp.attrs["max_abs_diff"] = {p: float(dif[p].abs().max()) for p in names}
+    cmp.attrs["bad_batches"] = {p: dif.index[dif[p] != 0].tolist() for p in names}
     return cmp

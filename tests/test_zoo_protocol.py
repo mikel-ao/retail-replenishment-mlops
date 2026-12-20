@@ -69,3 +69,19 @@ def test_three_week_quantile_coverage_synthetic():
     cov_samp, cov_sum = P.coverage(y3, np.full(n, s_samp)), P.coverage(y3, np.full(n, s_sum))
     assert 0.75 <= cov_samp <= 0.92, cov_samp
     assert s_sum > s_samp and cov_sum > cov_samp
+
+
+def test_reproduction_check_is_per_policy_and_exact_to_the_cent():
+    """El chequeo de reproducción no confunde ruido de coma flotante con un descuadre, y dice qué
+    política falla."""
+    from experiments.zoo import harness
+    pub = harness.published_costs()
+    res = pub.stack().rename("cost").reset_index().rename(columns={"policy": "model"})
+    res.loc[res["model"] == "benchmark", "cost"] += 1e-13                     # ruido: cuadra
+    ok = harness.check_reproduction(res, {p: p for p in pub.columns})
+    assert ok.attrs["ok"] and ok.attrs["max_abs_diff"]["benchmark"] == 0
+    res.loc[(res["model"] == "sistema") & (res["batch"] == 14), "cost"] += 0.2   # una unidad de stock
+    bad = harness.check_reproduction(res, {p: p for p in pub.columns})
+    assert not bad.attrs["ok"]
+    assert bad.attrs["ok_by_policy"] == {"benchmark": True, "congelado": True, "sistema": False}
+    assert bad.attrs["bad_batches"]["sistema"] == [14]
