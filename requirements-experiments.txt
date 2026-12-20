@@ -1,0 +1,6 @@
+# Comparativa de modelos (experiments/zoo, notebooks/05_comparativa_modelos.ipynb).
+# No va en las imágenes Docker ni en la CI: los tests que lo necesitan se saltan si falta.
+# Se instala encima del entorno retail-mlops (Python 3.11, pandas < 3):
+#   pip install -r requirements-experiments.txt
+nbformat>=5.10         # ejecutar el cuaderno desde la terminal
+nbclient>=0.10
