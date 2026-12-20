@@ -687,15 +687,32 @@ for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lote
         col[name] = t.mean()
         col[name + " ±"] = t.std()
     cmp_b[lab] = col
-pd.DataFrame(cmp_b).round(0)
+display(pd.DataFrame(cmp_b).round(0))  # noqa: F821
+
+# El benchmark es determinista: no se compara con el umbral de ruido entre semillas, sino semilla a semilla.
+bench3 = {lab: v[f"benchmark ({cov_star} semanas, validación)"] for lab, v in cmp_b.items()}
+seed_vs = {}
+for name, r in (("híbrido retardo 3, p 0,65", hy3[hy3["model"] == "sistema (retardo 3) (p validación)"]),
+                ("híbrido retardo 1, p 0,65", hy_res[hy_res["model"] == "sistema (retardo 1) (p validación)"])):
+    row = {}
+    for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lotes 14-17")):
+        t = r[r["batch"].between(lo, hi)].groupby("seed")["cost"].sum()
+        row[f"semillas por debajo del benchmark ({lab})"] = f"{int((t < bench3[lab]).sum())}/10"
+    t = r.groupby("seed")["cost"].sum()
+    row["diferencia media frente al benchmark (lotes 1-17)"] = f"{100 * (t.mean() / bench3['lotes 1-17'] - 1):+.2f} %"
+    seed_vs[name] = row
+pd.DataFrame(seed_vs).T
 
 # %% [markdown]
-# **Con las mismas oportunidades, el benchmark empata con el mejor híbrido.** Eligiendo en la validación
-# sus semanas de cobertura (3 en vez de 4), el benchmark baja de 57.870 € a **51.823 €**. El mejor
-# híbrido (retardo 3, percentil 0,65) cuesta 52.227 ± 198 €: ~400 € más, por debajo del umbral de ruido de
-# 500 €. No se puede decir que el híbrido gane al benchmark. En 2023 (lotes 1-13) el híbrido va ~280 €
-# por delante; en enero-abril de 2024 (lotes 14-17) el benchmark le saca ~680 €. El benchmark con
-# percentil sobre su previsión (0,55) queda en 53.527 €, peor que con solo cambiar la cobertura.
+# **Con las mismas oportunidades, el benchmark calibrado es ligeramente más barato que el mejor híbrido.**
+# Eligiendo en la validación sus semanas de cobertura (3 en vez de 4), el benchmark baja de 57.870 € a
+# **51.823 €**. El benchmark es determinista, así que la comparación se hace semilla a semilla: el mejor
+# híbrido (retardo 3, percentil 0,65) cuesta 52.227 ± 198 € y **no baja de 51.823 € con ninguna de las 10
+# semillas** (la mejor, 51.874 €). El benchmark calibrado es un **~0,8 %** más barato. Con retardo 1 el
+# híbrido tampoco lo bate con ninguna semilla (52.543 ± 381 €, +1,4 %). Por periodos: en 2023 (lotes 1-13)
+# el híbrido de retardo 3 va ~280 € por delante con las 10 semillas; en enero-abril de 2024 (lotes 14-17)
+# el benchmark le saca ~680 € con las 10. El benchmark con percentil sobre su previsión (0,55) queda en
+# 53.527 €, peor que con solo cambiar la cobertura.
 #
 # Bajar la cobertura de 4 a 3 semanas es la versión del benchmark de lo mismo que el percentil hace en
 # el híbrido: pedir menos de lo que «toca» por un ratio crítico de una sola semana.
@@ -826,6 +843,119 @@ pd.DataFrame(pt_dec_tab).T.round(2)
 #   1,8-2,1 GB por proceso. El híbrido entrena en ~5 s por versión y predice en milisegundos.
 # - El mismo patrón que en la fase 1: con 0,833 todos se disparan y el percentil de validación (0,70-0,75)
 #   les quita 10.000-26.000 €.
+
+# %% [markdown]
+# ## 12. Fase 3 · El híbrido con «semanas desde el pico de la temporada»
+#
+# Sobre el mejor híbrido (retardo 3), una variable más (`experiments/zoo/peak.py`), sin tocar `src/retail`.
+# **Definición exacta**, para la fila de la serie *s* en la semana de pedido *t*:
+#
+# 1. *D_g(w)*: demanda semanal del grupo *g* = DepartmentGroup de *s* (el nivel de Prophet), corregida de
+#    roturas como `data.aggregate_demand` (venta media de las series con stock × series activas).
+# 2. *M_g(w)*: media de *D_g* en *w-2*, *w-1* y *w* (hacia atrás; no mira el futuro).
+# 3. `weeks_since_peak(s, t)` = (*t-1*) − argmax{ *M_g(w)* : *t-26* ≤ *w* ≤ *t-1* }, en semanas (0-25);
+#    con empate, el máximo más reciente.
+#
+# Solo usa datos hasta *t-1* (lo que se sabe al pedir según VN2); las demás variables del híbrido siguen
+# acabando en *t-3*. `tests/test_zoo_protocol.py` comprueba que cambiar la demanda de *t* en adelante no
+# la cambia. Mismo protocolo: producción simulada con las reglas de `pipeline.py` (cada variante decide
+# sus reentrenamientos y promociones), percentil elegido solo en la validación de 2022, 10 semillas, todo
+# en la imagen de Airflow.
+
+# %%
+from experiments.zoo import peak  # noqa: E402
+
+tab_peak = peak.group_weeks_since_peak(df)
+tab_peak[tab_peak["week"].between("2023-11-27", "2024-03-25")].pivot(
+    index="week", columns="DepartmentGroup", values=peak.NAME).T.astype("Int64")
+
+# %%
+fe3p = peak.add_feature(lagged.build_features(df, 3), df)
+hvp = F.hybrid_validation(pd.read_parquet(P1 / f"hibrido_val_lag3pico_{ENV}.parquet"), df, fe3p)
+hvp_mean = hvp.groupby("p")[["cost", "coverage", "s_over_y3", "W"]].mean()
+p_pico = V.choose_percentile(hvp_mean["cost"])
+hv3 = pd.read_csv(P1 / "hibrido_val_costes_lag3.csv").groupby("p")["cost"].mean()
+print("Percentil elegido en validación (con pico):", round(p_pico, 2),
+      "· por semilla:", hvp.loc[hvp.groupby("seed")["cost"].idxmin()].set_index("seed")["p"].round(2).to_dict())
+pd.DataFrame({"sin pico (retardo 3)": hv3, "con pico": hvp_mean["cost"]}).round(0)
+
+# %%
+prod_pico = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag3pico_s*_{ENV}_costes.csv"))], ignore_index=True)
+ev_pico = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag3pico_s*_{ENV}_eventos.csv"))], ignore_index=True)
+ev3 = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag3_s*_{ENV}_eventos.csv"))], ignore_index=True)
+lv_pico = pd.read_parquet(P1 / f"hibrido_lotes_lag3pico_p{p_pico:.2f}_{ENV}.parquet")
+hyp = F.hybrid_stream(lv_pico, df, fe3p, "validación", p_pico, lag=3)
+hyp["model"] = hyp["model"].str.replace("(retardo 3)", "(retardo 3, pico)", regex=False)
+prod_pico["model"] = prod_pico["model"].str.replace("(retardo 3, pico)", "(retardo 3, pico) (p 0,83)", regex=False)
+fase3 = pd.concat([hy3, prod_pico, hyp], ignore_index=True)
+tot3 = fase3.pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+print("Promociones por semilla · sin pico:", ev3[ev3["event"] == "promoted"].groupby("seed").size().mean(),
+      "· con pico:", ev_pico[ev_pico["event"] == "promoted"].groupby("seed").size().mean())
+tot3.agg(["mean", "std", "min", "max"]).T.round(0)
+
+# %%
+B3 = {lab: v for lab, v in bench3.items()}
+rows3 = {}
+for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lotes 14-17")):
+    t = fase3[fase3["batch"].between(lo, hi)].pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+    a, b = t["sistema (retardo 3) (p validación)"], t["sistema (retardo 3, pico) (p validación)"]
+    pub = res_pub[(res_pub["model"] == "sistema") & res_pub["batch"].between(lo, hi)]["cost"].sum()
+    rows3[lab] = {"sin pico (media)": a.mean(), "con pico (media)": b.mean(), "con pico ±": b.std(),
+                  "efecto del pico, misma semilla (€)": (b - a).mean(), "± (€)": (b - a).std(),
+                  "pico mejora en": f"{int((b < a).sum())}/10",
+                  "benchmark 3 semanas": B3[lab], "con pico por debajo del benchmark": f"{int((b < B3[lab]).sum())}/10",
+                  "sistema publicado": pub}
+pd.DataFrame(rows3).T
+
+# %% [markdown]
+# ### 12.1 Diagnóstico (no elegible): la variable con el mismo percentil
+#
+# Con el protocolo, la variante con pico elige 0,70 y la de sin pico 0,65, así que la comparación anterior
+# mezcla dos cosas. Para separarlas, solo como diagnóstico (no cambia ninguna decisión), las dos con el
+# mismo percentil: 0,833 (producción simulada) y 0,65.
+
+# %%
+p65 = pd.read_csv(P1 / "hibrido_lotes_costes_lag3pico_p065.csv")
+prod3 = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag3_s*_{ENV}_costes.csv"))], ignore_index=True)
+prod_pico_raw = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag3pico_s*_{ENV}_costes.csv"))], ignore_index=True)
+diag3 = {}
+for lab, a, b in (("p 0,833", prod3[prod3["model"] == "sistema (retardo 3)"],
+                   prod_pico_raw[prod_pico_raw["model"] == "sistema (retardo 3, pico)"]),
+                  ("p 0,65", hy3[hy3["model"] == "sistema (retardo 3) (p validación)"],
+                   p65[p65["model"] == "sistema (retardo 3) (p 0,65)"])):
+    for lo, hi, per in ((1, 17, "lotes 1-17"), (14, 17, "lotes 14-17")):
+        x = a[a["batch"].between(lo, hi)].groupby("seed")["cost"].sum()
+        y = b[b["batch"].between(lo, hi)].groupby("seed")["cost"].sum()
+        d = y - x
+        diag3[(lab, per)] = {"efecto del pico (€)": d.mean(), "± (€)": d.std(), "mejora en": f"{int((d < 0).sum())}/10"}
+pd.DataFrame(diag3).T.round(1)
+
+# %% [markdown]
+# **Lectura de la fase 3**
+#
+# - **Con el protocolo, la variable empeora el resultado.** El híbrido con «semanas desde el pico» elige en
+#   la validación el percentil 0,70 (sin la variable, 0,65; las dos curvas son casi planas entre 0,65 y
+#   0,70) y cuesta **53.283 ± 415 €**, frente a 52.227 ± 198 € sin la variable: +1.056 € con la misma
+#   semilla, peor en las 10. No baja del benchmark de 3 semanas (51.823 €) con ninguna semilla.
+# - **Enero-abril de 2024 (lotes 14-17)** también empeora: 11.518 € frente a 10.865 € (+653 €, peor en
+#   las 10), y la distancia al benchmark (10.184 €) crece en vez de cerrarse. Sube el stock (S/y3 1,29
+#   frente a 1,20).
+# - **La variable, aislada, aporta poco** (diagnóstico 12.1, no elegible): con el mismo percentil ahorra
+#   ~600 € con 0,833 (con las 10 semillas) y ~135 € con 0,65 (8 de 10, dentro del ruido); en enero-abril,
+#   ~150 €. Ni en el mejor caso se acerca a los ~680 € que el benchmark saca al híbrido en esos lotes.
+# - El exceso de enero ya lo resolvía casi todo el percentil (sección 8); lo que queda frente al benchmark
+#   de 3 semanas no lo explica la distancia al pico de la temporada.
+
+# %% [markdown]
+# ## 13. Fase 4 · Kumo Forecast (NVIDIA), añadido al final
+#
+# Kumo Forecast (antes NV-Tesseract) se añadió **al final** de la comparativa, después de los modelos
+# preentrenados: encoder MOMENT-1-large congelado y cabeza de previsión entrenada con VN2, en dos
+# variantes (cabeza entrenada una vez con datos anteriores al primer lote, como el congelado; y
+# reentrenada al empezar cada lote, como el sistema). Mismo protocolo: contexto hasta *t-1*, roturas con
+# máscara (no como ceros), y percentil por residuos y validación como los clásicos, porque Kumo solo da
+# previsiones puntuales. Se ejecuta en un PC con GPU (RTX 5060): `experiments/zoo/kumo.py`,
+# `experiments/kumo_runs.py` y `experiments/kumo_instalacion.md`. **Pendiente de ejecutar.**
 
 # %%
 res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)

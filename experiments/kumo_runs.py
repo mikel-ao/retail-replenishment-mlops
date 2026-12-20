@@ -1,0 +1,85 @@
+"""Fase 4: Kumo Forecast (NVIDIA) en el PC Linux con GPU. Pasos de instalación: experiments/kumo_instalacion.md.
+
+    export KUMO_DIR=~/src/Kumo-TS/Kumo-Forecast        # repositorio de NVIDIA (contiene model.py)
+    python experiments/kumo_runs.py prueba              # 2 semanas de pedido y 1 época: instalación y tiempos
+    python experiments/kumo_runs.py comprobar           # dos entrenamientos iguales → ¿mismas previsiones?
+    python experiments/kumo_runs.py congelado           # cabeza entrenada una vez (antes del primer lote)
+    python experiments/kumo_runs.py sistema             # cabeza reentrenada al empezar cada lote
+
+Resultados en experiments/cache/phase4/: kumo_<variante>.parquet (formato de los clásicos) y
+kumo_<variante>_entrenamientos.csv. El análisis (percentil de validación y costes) se hace luego en el
+Mac con el cuaderno 05, igual que para los clásicos.
+"""
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+if os.environ.get("KUMO_DIR"):
+    sys.path.insert(0, os.environ["KUMO_DIR"])
+# Determinismo en GPU: cuBLAS necesita esto para que torch.use_deterministic_algorithms no falle
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from experiments.zoo import harness, kumo, lagged  # noqa: E402
+from experiments.zoo import hybrid_replay as hr  # noqa: E402
+from experiments.zoo.classical import CAL_WEEKS  # noqa: E402
+from experiments.zoo.protocol import validation_weeks  # noqa: E402
+from retail import config as C  # noqa: E402
+
+OUT = hr.CACHE / "phase4"
+VAL_START = validation_weeks()[0]
+CAL_START = VAL_START - pd.Timedelta(weeks=1 + C.HORIZON - 1 + CAL_WEEKS - 1)   # como en phase1_runs.py
+
+
+def environment() -> str:
+    import torch
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "sin GPU"
+    cap = torch.cuda.get_device_capability(0) if torch.cuda.is_available() else None
+    return f"torch {torch.__version__} · CUDA {torch.version.cuda} · {gpu} · capacidad {cap}"
+
+
+def main(args):
+    import torch
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    step = args[0]
+    print(environment(), flush=True)
+    df, _ = harness.dataset()
+    fe = lagged.build_features(df, 1)
+    OUT.mkdir(parents=True, exist_ok=True)
+    if step == "prueba":
+        cfg = kumo.KumoConfig(epochs=1, train_stride=8)
+        head = kumo.KumoHead(cfg).build()
+        mat = kumo.demand_matrix(fe)
+        X, M, Y, _ = kumo.windows(mat, kumo.training_origins(mat, VAL_START, 8))
+        print(head.fit(X, M, Y))
+        t0 = time.time()
+        f = kumo.forecast_table(head, mat, [VAL_START, C.STREAM_END])
+        print(f"previsión de 2 semanas de pedido: {time.time() - t0:.1f} s\n", f.describe().round(2))
+    elif step == "comprobar":
+        cfg = kumo.KumoConfig(epochs=1, train_stride=8)
+        mat = kumo.demand_matrix(fe)
+        X, M, Y, _ = kumo.windows(mat, kumo.training_origins(mat, VAL_START, 8))
+        res = []
+        for _ in range(2):
+            head = kumo.KumoHead(cfg).build()
+            head.fit(X, M, Y, log=lambda *_: None)
+            res.append(kumo.forecast_table(head, mat, [VAL_START])[["f1", "f2", "f3"]].to_numpy())
+            del head
+            torch.cuda.empty_cache()
+        print(f"máx. |Δ| entre dos entrenamientos = {np.abs(res[0] - res[1]).max():.3g}")
+    elif step in ("congelado", "sistema"):
+        t0 = time.time()
+        tab, trainings = kumo.run(fe, step, CAL_START)
+        tab.to_parquet(OUT / f"kumo_{step}.parquet")
+        pd.DataFrame(trainings).to_csv(OUT / f"kumo_{step}_entrenamientos.csv", index=False)
+        print(f"kumo {step}: {tab['week'].nunique()} semanas de pedido en {time.time() - t0:.0f} s "
+              f"({sum(t['seconds'] for t in trainings):.0f} s entrenando)")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

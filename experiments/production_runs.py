@@ -7,6 +7,7 @@ Todo se entrena dentro de la imagen de Airflow (Linux, xgboost 3.2.0):
         --entrypoint python airflow /opt/airflow/project/experiments/production_runs.py validar
 
     ... production_runs.py semillas 3 1          (retardos 3 y 1, 10 semillas)
+    ... production_runs.py semillas 3 --pico     (fase 3: con la variable de semanas desde el pico)
 
 `validar`: retardo 3 y semilla 42 partiendo del v1 registrado (entrenado en el Mac). Todo lo demás se
 entrena aquí, como en producción, así que tiene que dar las mismas decisiones, duelos y costes que
@@ -26,7 +27,7 @@ logging.getLogger("cmdstanpy").disabled = True
 
 import pandas as pd  # noqa: E402
 
-from experiments.zoo import harness, lagged, production  # noqa: E402
+from experiments.zoo import harness, lagged, peak, production  # noqa: E402
 from experiments.zoo import hybrid_replay as hr  # noqa: E402
 from retail import config as C  # noqa: E402
 
@@ -42,19 +43,21 @@ def evaluate(r: dict, df, fe, name: str) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
-def one(df, lag: int, seed: int, v1=None, tag: str | None = None):
-    tag = tag or f"lag{lag}_s{seed}_{hr.local_env()}"
+def one(df, lag: int, seed: int, v1=None, tag: str | None = None, pico: bool = False):
+    tag = tag or f"lag{lag}{'pico' if pico else ''}_s{seed}_{hr.local_env()}"
     if (OUT / f"{tag}_costes.csv").exists():
         print(tag, "ya existe")
         return
     fe = lagged.build_features(df, lag)
+    if pico:
+        fe = peak.add_feature(fe, df)
     t0 = time.time()
     if v1 == "registrado":
         bm = pd.read_csv(C.ROOT / "docs" / "export" / "batch_metrics.csv")
         v1 = production.load_registered(1, float(bm.loc[bm["batch"] == 1, "wape_ref"].iloc[0]), lag, fe)
     r = production.run(df, fe, lag, seed, v1=v1)
     OUT.mkdir(parents=True, exist_ok=True)
-    res = evaluate(r, df, fe, f"sistema (retardo {lag})").assign(lag=lag, seed=seed)
+    res = evaluate(r, df, fe, f"sistema (retardo {lag}{', pico' if pico else ''})").assign(lag=lag, seed=seed)
     res.to_csv(OUT / f"{tag}_costes.csv", index=False)
     r["metrics"].assign(lag=lag, seed=seed).to_csv(OUT / f"{tag}_monitorizacion.csv", index=False)
     r["events"].assign(lag=lag, seed=seed).to_csv(OUT / f"{tag}_eventos.csv", index=False)
@@ -71,9 +74,10 @@ def main(args):
     if args[0] == "validar":
         one(df, 3, 42, v1="registrado", tag="validacion_lag3_s42_v1registrado")
     elif args[0] == "semillas":
+        pico = "--pico" in args
         for seed in SEEDS:
-            for lag in map(int, args[1:]):
-                one(df, lag, seed)
+            for lag in (int(a) for a in args[1:] if not a.startswith("--")):
+                one(df, lag, seed, pico=pico)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,26 @@
+# Fase 4 de la comparativa: NVIDIA Kumo Forecast (experiments/zoo/kumo.py, experiments/kumo_runs.py).
+# Solo para el PC Linux con GPU. No va en las imágenes Docker ni en la CI. Pasos completos de instalación
+# (driver, PyTorch con CUDA para Blackwell, repositorio de Kumo): experiments/kumo_instalacion.md.
+#
+# PyTorch se instala ANTES y aparte, desde el índice de PyTorch con la variante de CUDA adecuada:
+#   pip install "torch==2.16.0" --index-url https://download.pytorch.org/whl/cu132
+#
+# Kumo-Forecast no está en PyPI: se instala desde su repositorio (NVIDIA/Kumo-TS, carpeta Kumo-Forecast),
+# con `pip install -e .` (versión 1.0.1). Sus dependencias declaradas (pyproject.toml):
+transformers>=4.36.0
+huggingface_hub>=0.22.0
+datasetsforecast>=1.0.0
+joblib>=1.5.2
+pyyaml>=6.0,<7
+tqdm>=4.65.0
+# Y las del resto del proyecto, en las mismas versiones que el entorno retail-mlops (pandas < 3):
+pandas>=2.1,<3
+numpy>=1.24
+scikit-learn
+xgboost
+prophet
+mlflow==3.18.1
+sqlalchemy
+psycopg2-binary
+pyarrow
+python-dateutil

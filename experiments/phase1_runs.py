@@ -12,7 +12,8 @@ Pasos:
   ventas            Croston SBA con las ventas tal cual (roturas = venta), solo hasta la validación
   hibrido-val       híbrido de retardo 1: S de cada percentil de la rejilla en las 3 ventanas de
                     validación, 10 semillas (cada ventana reentrena con lo anterior a su inicio)
-  (con --retardo 3, los dos pasos del híbrido se hacen con el retardo publicado)
+  (con --retardo 3, los dos pasos del híbrido se hacen con el retardo publicado; con --pico, con la
+   variable de semanas desde el pico de la fase 3, experiments/zoo/peak.py)
   hibrido-lotes P   híbrido de retardo 1 en los 17 lotes con el percentil P (0.83 = 1/1,2), 10 semillas, con las
                     mismas versiones y promociones que su ejecución a 0,83 (el modelo cuantílico no
                     interviene en la monitorización, así que las decisiones son las mismas)
@@ -32,7 +33,7 @@ logging.getLogger("cmdstanpy").disabled = True
 import pandas as pd  # noqa: E402
 
 from experiments.zoo import classical as K  # noqa: E402
-from experiments.zoo import harness, lagged  # noqa: E402
+from experiments.zoo import harness, lagged, peak  # noqa: E402
 from experiments.zoo import hybrid_replay as hr  # noqa: E402
 from experiments.zoo.protocol import CONTEXT_LAG, validation_weeks  # noqa: E402
 from experiments.zoo.validation import GRID  # noqa: E402
@@ -44,6 +45,7 @@ from retail.pipeline import batches  # noqa: E402
 OUT = hr.CACHE / "phase1"
 SEEDS = [42, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 LAG = CONTEXT_LAG            # retardo del híbrido; `--retardo 3` para el publicado (los clásicos, siempre t-1)
+VARIANT = ""                 # "pico" con --pico (fase 3)
 VAL_START = validation_weeks()[0]
 CAL_START = VAL_START - pd.Timedelta(weeks=CONTEXT_LAG + C.HORIZON - 1 + K.CAL_WEEKS - 1)
 MODELS = ["croston_sba", "tsb", "seasonal_naive", "ets"]
@@ -79,7 +81,7 @@ def q_levels(df, fe, cutoff, seed, alpha, mask) -> pd.Series:
 
 
 def hibrido_val(df, fe):
-    path = OUT / f"hibrido_val_lag{LAG}_{hr.local_env()}.parquet"
+    path = OUT / f"hibrido_val_lag{LAG}{VARIANT}_{hr.local_env()}.parquet"
     if path.exists():
         print(path.name, "ya existe")
         return
@@ -98,7 +100,7 @@ def hibrido_val(df, fe):
 def hibrido_lotes(df, fe, p: float):
     if round(p, 2) == 0.83:
         p = C.CRITICAL_RATIO
-    path = OUT / f"hibrido_lotes_lag{LAG}_p{p:.2f}_{hr.local_env()}.parquet"
+    path = OUT / f"hibrido_lotes_lag{LAG}{VARIANT}_p{p:.2f}_{hr.local_env()}.parquet"
     if path.exists():
         print(path.name, "ya existe")
         return
@@ -107,7 +109,7 @@ def hibrido_lotes(df, fe, p: float):
     out = []
     for seed in SEEDS:
         t0 = time.time()
-        ev = pd.read_csv(prod / f"lag{LAG}_s{seed}_{hr.local_env()}_eventos.csv")
+        ev = pd.read_csv(prod / f"lag{LAG}{VARIANT}_s{seed}_{hr.local_env()}_eventos.csv")
         promoted = ev[ev["event"] == "promoted"]
         cutoffs = {1: C.STREAM_START} | {int(r.version): next(b for b in batches() if b.number == r.batch).end
                                         + pd.Timedelta(weeks=1) for r in promoted.itertuples()}
@@ -128,13 +130,18 @@ def hibrido_lotes(df, fe, p: float):
 
 
 def main(args):
-    global LAG
+    global LAG, VARIANT
+    if "--pico" in args:
+        VARIANT = "pico"
+        args = [a for a in args if a != "--pico"]
     if "--retardo" in args:
         i = args.index("--retardo")
         LAG = int(args[i + 1])
         args = args[:i] + args[i + 2:]
     df, _ = harness.dataset()
     fe = lagged.build_features(df, LAG)
+    if VARIANT == "pico":
+        fe = peak.add_feature(fe, df)
     step = args[0]
     if step == "clasicos":
         clasicos(df, fe, args[1:] or MODELS)

@@ -125,3 +125,36 @@ def test_dwell_fifo_by_hand():
     assert np.isclose(d["W"], 7 / 3) and d["censored_share"] == 0
     assert d["held_unit_weeks"] == 2 + 1 + 1 + 0
     assert np.isclose(V.multiperiod_ratio(1.0), 1 / 1.2) and np.isclose(V.multiperiod_ratio(2.0), 1 / 1.4)
+
+
+def test_weeks_since_peak_uses_only_data_up_to_t_minus_1():
+    """Cambiar la demanda de la semana t o posteriores no cambia la variable de la fila t; cambiar t-1, sí
+    puede. Y en una temporada sintética cuenta las semanas desde el máximo."""
+    from experiments.zoo import peak
+    weeks = pd.date_range("2023-01-02", periods=40, freq="7D")
+    demand = np.r_[np.full(20, 10.0), [30, 60, 90, 60, 30], np.full(15, 10.0)]      # pico en la semana 22
+    df = pd.DataFrame({"DepartmentGroup": 1, "Store": 0, "Product": 1, "week": weeks, "sales": demand,
+                       "demand_obs": demand})
+    base = peak.group_weeks_since_peak(df).set_index("week")[peak.NAME]
+    t = weeks[30]
+    later = df.copy()
+    later.loc[later["week"] >= t, ["sales", "demand_obs"]] = 1000.0
+    assert peak.group_weeks_since_peak(later).set_index("week")[peak.NAME][t] == base[t]
+    # Media de 3 semanas con máximo en la semana 23 (60+90+60); en la fila 30 el contexto acaba en la 29
+    assert base[t] == 29 - 23
+
+
+def test_kumo_windows_context_mask_and_target():
+    """Kumo (fase 4): contexto hasta t-1 rellenado a la izquierda con máscara 0, roturas con máscara 0 (no
+    como ceros observados) y objetivo = demanda de t, t+1 y t+2. No necesita torch ni Kumo."""
+    from experiments.zoo import kumo
+    fe = _toy_fe()
+    mat = kumo.demand_matrix(fe)
+    t = pd.Timestamp("2023-04-24")                       # semana 16: contexto 0..15, objetivo 16..18
+    X, M, Y, keys = kumo.windows(mat, [t], seq_len=32)
+    i = keys.index((0, 2, t))
+    assert X.shape == (2, 32) and M[i, -1] == 1 and X[i, -1] == 15.0
+    assert M[i, :16].sum() == 0                          # relleno a la izquierda
+    assert M[i, 16 + 14] == 0 and X[i, 16 + 14] == 0.0   # la rotura de la semana 14: máscara 0
+    assert list(Y[i]) == [16.0, 17.0, 18.0]
+    assert kumo.training_origins(mat, t)[-1] == t - pd.Timedelta(weeks=3)
