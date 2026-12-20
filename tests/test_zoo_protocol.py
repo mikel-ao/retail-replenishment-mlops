@@ -111,3 +111,17 @@ def test_information_lag_shifts_features_and_restores_globals():
     assert features.MIN_LAG == 3 and features.LAGS[0] == 3
     f3 = lagged.build_features(df, 3).set_index("week")
     pd.testing.assert_frame_equal(f3, features.build_features(df).set_index("week"))
+
+
+def test_dwell_fifo_by_hand():
+    """3 unidades en estantería (ya pasaron un final de semana), sin pedidos y demanda 1, 1, 0, 1:
+    se venden tras 1, 2 y 4 finales de semana → W = 7/3; el almacenaje total es el stock final sumado."""
+    from experiments.zoo import validation as V
+    weeks = pd.date_range("2024-01-01", periods=4, freq="7D")
+    demand = pd.DataFrame([[1, 1, 0, 1]], columns=weeks, dtype=float)
+    played = V.Played(weekly=None, demand=demand, target=demand * 0,
+                      state={"E": np.array([3.0]), "T1": np.array([0.0]), "T2": np.array([0.0])})
+    d = V.dwell(played)
+    assert np.isclose(d["W"], 7 / 3) and d["censored_share"] == 0
+    assert d["held_unit_weeks"] == 2 + 1 + 1 + 0
+    assert np.isclose(V.multiperiod_ratio(1.0), 1 / 1.2) and np.isclose(V.multiperiod_ratio(2.0), 1 / 1.4)

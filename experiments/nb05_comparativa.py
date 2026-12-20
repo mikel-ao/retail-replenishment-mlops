@@ -406,6 +406,236 @@ print("Lotes 1-13"); display(period_table(1, 13).round(3))  # noqa: F821
 #   sistema publicado (59.453 €). Entrenado entero en Linux, el sistema de retardo 3 sale ~1.400 € peor
 #   que el publicado: el v1 entrenado en el Mac fue un punto de partida favorable (§3).
 
+# %% [markdown]
+# ## 7. Fase 1 · Decisiones en la validación de 2022
+#
+# Protocolo principal desde aquí: información hasta *t-1* (regla de VN2). Todo se calcula en la imagen
+# de Airflow (`experiments/phase1_runs.py`; statsforecast 2.1.1 se instala aparte, sin tocar la imagen).
+# Cada decisión se toma con las 12 semanas de validación (10-10-2022 a 26-12-2022), jugadas con el mismo
+# simulador y estado inicial que los lotes (`experiments/zoo/validation.py`), y se fija antes de evaluar
+# los 17 lotes.
+#
+# **Modelos** (`experiments/zoo/classical.py`), reajustados cada semana de pedido con el contexto hasta
+# *t-1*: Croston SBA, TSB (α = 0,1 para demanda y probabilidad, el mismo suavizado que Croston, sin
+# ajustar), ETS automático (`AutoETS(season_length=52)`: statsforecast no admite estacionalidad con
+# periodo > 24, así que es un ETS sin estacionalidad) y estacional ingenua (52 semanas; sin dato un año
+# antes, media de 13 semanas, como `baselines.seasonal_naive`).
+#
+# ### 7.1 Demanda censurada
+#
+# statsforecast no admite huecos. Las semanas sin stock se imputan con la media de las 8 semanas con
+# stock anteriores (solo pasado). Comparación con pasar las ventas tal cual (rotura = venta), con
+# Croston SBA en la validación:
+
+# %%
+from experiments.zoo import classical as K  # noqa: E402
+from experiments.zoo import lagged  # noqa: E402
+from experiments.zoo import phase1 as F  # noqa: E402
+from experiments.zoo import validation as V  # noqa: E402
+from retail.metrics import bias, wape  # noqa: E402
+
+P1 = ROOT / "experiments" / "cache" / "phase1"
+ENV = "linux-xgb3.2.0"
+fe1 = lagged.build_features(df, 1)
+vweeks = P.validation_weeks()
+rows = {}
+for f, label in (("croston_sba", "roturas imputadas"), ("croston_sba_ventas", "ventas tal cual")):
+    a = F.load_classical(f, fe1, P1 / f"{f}_{ENV}.parquet")
+    v = a[a["week"].isin(vweeks)]
+    rows[label] = {"WAPE": wape(v["d1"], v["f1"]), "sesgo": bias(v["d1"], v["f1"])}
+print(f"Semanas sin stock en la validación: {(~fe1[fe1['week'].isin(vweeks)]['in_stock'].astype(bool)).mean():.1%}")
+pd.DataFrame(rows).T.round(3)
+
+# %% [markdown]
+# Con solo un 2,7 % de semanas sin stock en la validación, la diferencia es pequeña, pero va en la
+# dirección esperada: tratar la rotura como venta hace la previsión más baja (sesgo −26,5 % frente a
+# −23,6 %). Se usa la imputación. El sesgo negativo de los dos es de la época: octubre-diciembre es una
+# subida de demanda.
+#
+# ### 7.2 Método de agregación del percentil de 3 semanas
+#
+# Percentil por residuos empíricos recientes (26 semanas de pedido cuyo y3 ya se conoce al pedir),
+# escalados por la demanda media de la serie. Tres métodos: (a) muestreo independiente por paso,
+# (b) suma de cuantiles por paso, (c) residuos directos de la suma de 3 semanas. Se elige el de
+# cobertura más cercana al 83,3 % con p = 0,833 en la validación.
+
+# %%
+CLASSICAL = ["croston_sba", "tsb", "ets", "seasonal_naive"]
+cl, dec = {}, {}
+for name in CLASSICAL:
+    cl[name] = F.load_classical(name, fe1, P1 / f"{name}_{ENV}.parquet")
+    dec[name] = F.classical_decisions(cl[name], df, fe1)
+calib = pd.DataFrame({n: {**{f"cobertura ({m})": c for m, c in d["calibration"].items()}, "método": d["method"]}
+                      for n, d in dec.items()}).T
+calib
+
+# %% [markdown]
+# Los tres métodos cubren menos del 83 % en la validación, porque los residuos de primavera y verano se
+# quedan cortos en la subida de octubre-diciembre. Gana (b) en los cuatro modelos, justamente porque
+# sobreestima: es una elección hecha por el periodo de validación más que por el método (se vuelve
+# sobre esto en la sección 8).
+#
+# ### 7.3 Percentil por coste de validación
+#
+# Rejilla 0,60-0,85 (de 0,05 en 0,05, más 0,833). Para el híbrido de retardo 1, en cada ventana de
+# validación se reentrena el cuantílico con lo anterior a su inicio (como `backtest.py`) en cada
+# percentil, con 10 semillas, y se elige el percentil de menor coste **medio**.
+
+# %%
+hv = pd.read_csv(P1 / "hibrido_val_costes.csv")
+hv_mean = hv.groupby("p")[["cost", "coverage", "s_over_y3", "W", "censored_share"]].mean()
+val_cost = pd.DataFrame({n: d["validation"]["cost"] for n, d in dec.items()})
+val_cost["híbrido retardo 1 (media de 10 semillas)"] = hv_mean["cost"]
+val_cost.index = [f"{p:.3f}" for p in val_cost.index]
+p_star = {n: d["p_star"] for n, d in dec.items()} | {"híbrido retardo 1": V.choose_percentile(hv_mean["cost"])}
+print("Percentil elegido:", {k: round(v, 2) for k, v in p_star.items()})
+print("Híbrido, percentil de menor coste por semilla:",
+      hv.loc[hv.groupby("seed")["cost"].idxmin()].set_index("seed")["p"].round(2).to_dict())
+val_cost.round(0)
+
+# %% [markdown]
+# El híbrido elige 0,65, aunque la curva es casi plana entre 0,65 y 0,70 (10 € de diferencia, menos que
+# la desviación entre semillas); por semilla, la mayoría elige 0,70. La estacional ingenua queda en el
+# borde de la rejilla (0,60). Croston, TSB y ETS eligen 0,70. Ninguno elige 0,83.
+#
+# ### 7.4 La hipótesis del ratio crítico multiperiodo
+#
+# El 0,833 es el ratio crítico si una unidad que sobra paga almacenaje **una** semana. En VN2 se queda en
+# la estantería y paga 0,2 € cada semana hasta venderse. Se mide en la validación, siguiendo cada unidad
+# en orden de llegada (FIFO), cuántos finales de semana pasa en la estantería una unidad que sobra (*W*).
+# Si cuesta h·W, el percentil que equilibra es b / (b + h·W). Como *W* depende del propio percentil (más
+# stock, más tiempo en la estantería), se busca el punto fijo p = b / (b + h·W(p)).
+
+# %%
+wtab = {}
+for n, d in dec.items():
+    v = d["validation"]
+    wtab[n] = {"W con p = 0,833": v.loc[C.CRITICAL_RATIO, "W"], "censuradas con 0,833": v.loc[C.CRITICAL_RATIO, "censored_share"],
+               "ratio multiperiodo con 0,833": V.multiperiod_ratio(v.loc[C.CRITICAL_RATIO, "W"]),
+               "punto fijo": F.fixed_point(v["W"]), "elegido en validación": d["p_star"]}
+wtab["híbrido retardo 1"] = {"W con p = 0,833": hv_mean.loc[C.CRITICAL_RATIO, "W"],
+                             "censuradas con 0,833": hv_mean.loc[C.CRITICAL_RATIO, "censored_share"],
+                             "ratio multiperiodo con 0,833": V.multiperiod_ratio(hv_mean.loc[C.CRITICAL_RATIO, "W"]),
+                             "punto fijo": F.fixed_point(hv_mean["W"]), "elegido en validación": p_star["híbrido retardo 1"]}
+pd.DataFrame(wtab).T.round(3)
+
+# %% [markdown]
+# Una unidad sobrante pasa de media **unas 2 semanas** en la estantería (1,9-2,3 según el modelo y el
+# percentil; es una cota inferior: entre un 20 y un 30 % de las unidades siguen sin vender al acabar
+# las 10 semanas). Con W ≈ 2 el ratio crítico es 1 / (1 + 0,2 · 2) ≈ 0,71, y el punto fijo sale
+# **0,69-0,72** en todos los modelos, frente al **0,65-0,70** que eligen por coste en la validación
+# (0,60 en la estacional ingenua, en el borde). Las dos vías llegan, sin mirar los lotes, a un percentil
+# bastante por debajo de 0,83: la hipótesis se sostiene. La coincidencia no es exacta: la medida de W
+# está censurada (la subestima) y la curva de coste de validación es plana en esa zona.
+
+# %% [markdown]
+# ## 8. Fase 1 · Resultados en los 17 lotes
+#
+# Con los métodos y percentiles ya fijados. Clásicos: deterministas (una ejecución). Híbrido de retardo
+# 1: 10 semillas, con las mismas versiones y promociones que su ejecución de la sección 6 (el modelo
+# cuantílico no interviene en la monitorización); con 0,833 reproduce esa ejecución exactamente.
+
+# %%
+cl_res = pd.concat([F.classical_stream(n, cl[n], dec[n], df, fe1) for n in CLASSICAL], ignore_index=True)
+hy_res = pd.read_csv(P1 / "hibrido_lotes_costes.csv")
+prod1 = pd.concat([pd.read_csv(f) for f in sorted(PROD.glob(f"lag1_s*_{ENV}_costes.csv"))])
+chk = hy_res[hy_res["percentile"] == "0,83"].pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+chk_prod = prod1.pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
+assert np.allclose(chk["sistema (retardo 1) (p 0,83)"], chk_prod["sistema (retardo 1)"])
+print("Híbrido con 0,833 = su ejecución de producción (sección 6) ✓")
+
+
+def table(res_cl, res_hy, lo=1, hi=17):
+    rc = res_cl[res_cl["batch"].between(lo, hi)]
+    t = rc.groupby("model", sort=False).agg(coste=("cost", "sum"), almacenaje=("holding", "sum"),
+                                            roturas=("shortage", "sum"), cobertura=("coverage", "mean"),
+                                            S_y3=("s_over_y3", "mean"), wape=("wape", "mean"))
+    t["± (semillas)"] = np.nan
+    rh = res_hy[res_hy["batch"].between(lo, hi)]
+    g = rh.groupby(["model", "seed"]).agg(coste=("cost", "sum"), almacenaje=("holding", "sum"),
+                                          roturas=("shortage", "sum"), cobertura=("coverage", "mean"),
+                                          S_y3=("s_over_y3", "mean"))
+    h = g.groupby("model").mean()
+    h["± (semillas)"] = g.groupby("model")["coste"].std()
+    ref = pd.concat([res_pub, res_b3])
+    ref = ref[ref["batch"].between(lo, hi)].groupby("model").agg(
+        coste=("cost", "sum"), almacenaje=("holding", "sum"), roturas=("shortage", "sum"),
+        cobertura=("coverage", "mean"), S_y3=("s_over_y3", "mean"), wape=("wape", "mean"))
+    ref.index = [f"{m} (publicado)" if m in ("sistema", "congelado") else m for m in ref.index]
+    out = pd.concat([h, t, ref]).sort_values("coste")
+    bench_lo_hi = ref.loc["benchmark", "coste"]
+    out["frente al benchmark"] = out["coste"] - bench_lo_hi
+    return out
+
+
+print("Lotes 1-17")
+display(table(cl_res, hy_res).round(3))  # noqa: F821
+
+# %%
+print("Lotes 14-17 (enero-abril de 2024)")
+display(table(cl_res, hy_res, 14, 17).round(3))  # noqa: F821
+print("Lotes 1-13")
+display(table(cl_res, hy_res, 1, 13).round(3))  # noqa: F821
+
+# %% [markdown]
+# ### 8.1 Dos efectos por separado: modelo y percentil
+#
+# - **Efecto del percentil**: el mismo modelo con el percentil de validación frente a 0,833.
+# - **Efecto del modelo**: cada modelo frente al híbrido de retardo 1 **con el mismo percentil**
+#   (0,833 en una columna, el de validación de cada uno en la otra).
+
+# %%
+tot_cl = cl_res.groupby(["model"])["cost"].sum()
+tot_hy = hy_res.groupby(["model", "seed"])["cost"].sum().groupby("model").mean()
+allm = pd.concat([tot_cl, tot_hy])
+names = {"híbrido retardo 1 (sistema)": "sistema (retardo 1)", "híbrido retardo 1 (congelado)": "congelado (retardo 1)",
+         **{n: n for n in CLASSICAL}}
+hy_ref = {lab: allm[f"sistema (retardo 1) (p {lab})"] for lab in ("0,83", "validación")}
+dec_tab = {}
+for label, base in names.items():
+    c83, cst = allm[f"{base} (p 0,83)"], allm[f"{base} (p validación)"]
+    dec_tab[label] = {"p elegido": p_star.get(base, p_star["híbrido retardo 1"]), "coste con 0,833": c83,
+                      "coste con p elegido": cst, "efecto del percentil": cst - c83,
+                      "efecto del modelo con 0,833": c83 - hy_ref["0,83"],
+                      "efecto del modelo con p elegido": cst - hy_ref["validación"]}
+pd.DataFrame(dec_tab).T.round(2)
+
+# %% [markdown]
+# ### 8.2 Diagnóstico (no elegible): ¿cuánto pesó la elección del método (b)?
+#
+# Solo para entender el resultado, **no** para elegir: Croston SBA en los lotes con los tres métodos de
+# agregación. La decisión sigue siendo la de la validación.
+
+# %%
+offs_all = K.offsets(cl["croston_sba"], vweeks + weeks, [C.CRITICAL_RATIO, p_star["croston_sba"]])
+s_cr = cl["croston_sba"][cl["croston_sba"]["week"].isin(weeks)]
+diag = {}
+for m in "abc":
+    for lab, p in (("0,833", C.CRITICAL_RATIO), ("validación", p_star["croston_sba"])):
+        r = harness.evaluate(harness.Forecast("x", K.target_levels(s_cr, offs_all[m], p)), df, fe1)
+        diag[(m, lab)] = {"coste": r["cost"].sum(), "cobertura": r["coverage"].mean(), "S_y3": r["s_over_y3"].mean()}
+pd.DataFrame(diag).T.round(3)
+
+# %% [markdown]
+# **Lectura de la fase 1**
+#
+# - **El percentil pesa mucho más que el modelo.** El híbrido de retardo 1 pasa de 61.488 ± 740 € con
+#   0,833 a **52.543 ± 381 €** con el 0,65 de validación (−8.945 €, con las 10 semillas). Gana al
+#   benchmark (57.870 €) por ~5.300 € con todas las semillas, y al sistema publicado (59.453 €) por
+#   ~6.900 €. El congelado con 0,65 (53.990 ± 283 €) también gana al benchmark: reentrenar aporta
+#   ~1.450 € más.
+# - **Enero-abril de 2024 era sobre todo el percentil.** En los lotes 14-17 el híbrido con 0,65 cuesta
+#   10.922 ± 194 €, por debajo del benchmark (11.868 €); con 0,833 costaba 14.569 €. El retardo solo
+#   movía ~250 € (sección 6).
+# - **Los clásicos quedan lejos del híbrido.** Con el percentil de validación, el mejor (Croston SBA,
+#   62.648 €) cuesta ~10.100 € más que el híbrido y ~4.800 € más que el benchmark. Con 0,833 sus costes se
+#   disparan (103.612-123.234 €): el método (b), elegido en una validación de demanda creciente,
+#   sobrecubre en los lotes (cobertura ~0,90, S ≈ 2,2 veces y3). El diagnóstico 8.2 muestra que con otro
+#   método el desastre a 0,833 sería menor, pero con el percentil de validación los tres métodos
+#   quedan parecidos (60.800-62.650 €): el resultado no depende de esa elección.
+# - **La previsión media no decide.** El WAPE de los clásicos (0,60-0,74) no está lejos del del híbrido
+#   (0,55), pero la forma de la distribución (el cuantil de 3 semanas) es lo que fija el coste.
+
 # %%
 res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
 res_mac.to_csv(ROOT / "experiments" / "cache" / "fase0_mac.csv", index=False)
