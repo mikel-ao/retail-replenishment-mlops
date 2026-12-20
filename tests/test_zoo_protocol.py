@@ -145,16 +145,36 @@ def test_weeks_since_peak_uses_only_data_up_to_t_minus_1():
 
 
 def test_kumo_windows_context_mask_and_target():
-    """Kumo (fase 4): contexto hasta t-1 rellenado a la izquierda con máscara 0, roturas con máscara 0 (no
-    como ceros observados) y objetivo = demanda de t, t+1 y t+2. No necesita torch ni Kumo."""
+    """Kumo (fase 4): contexto hasta t-1 rellenado a la izquierda; roturas y relleno como NaN con máscara 0
+    (nunca como cero observado); objetivo = demanda de t, t+1 y t+2. No necesita torch ni Kumo."""
     from experiments.zoo import kumo
     fe = _toy_fe()
     mat = kumo.demand_matrix(fe)
     t = pd.Timestamp("2023-04-24")                       # semana 16: contexto 0..15, objetivo 16..18
     X, M, Y, keys = kumo.windows(mat, [t], seq_len=32)
     i = keys.index((0, 2, t))
+    gap = 16 + 14                                        # la rotura de la semana 14
     assert X.shape == (2, 32) and M[i, -1] == 1 and X[i, -1] == 15.0
-    assert M[i, :16].sum() == 0                          # relleno a la izquierda
-    assert M[i, 16 + 14] == 0 and X[i, 16 + 14] == 0.0   # la rotura de la semana 14: máscara 0
+    assert M[i, :16].sum() == 0 and np.isnan(X[i, :16]).all()     # relleno a la izquierda
+    assert M[i, gap] == 0 and np.isnan(X[i, gap])                  # rotura: NaN y máscara 0, no un 0
     assert list(Y[i]) == [16.0, 17.0, 18.0]
     assert kumo.training_origins(mat, t)[-1] == t - pd.Timedelta(weeks=3)
+
+
+def test_kumo_windows_has_no_nan_outside_the_mask():
+    """La salida de windows no tiene NaN fuera de la máscara: X es NaN exactamente donde M = 0, M y las
+    claves no tienen NaN, y en Y solo hay NaN en semanas sin stock. Así ningún NaN llega al modelo como dato
+    observado (MOMENT pasa a 0, la media de la serie, los puntos con máscara 0 después de normalizar)."""
+    from experiments.zoo import kumo
+    fe = _toy_fe()
+    mat = kumo.demand_matrix(fe)
+    origins = [pd.Timestamp("2023-04-03"), pd.Timestamp("2023-04-24"), pd.Timestamp("2023-05-01")]
+    X, M, Y, keys = kumo.windows(mat, origins, seq_len=32)
+    assert not np.isnan(M).any() and set(np.unique(M)) <= {0.0, 1.0}
+    assert np.array_equal(np.isnan(X), M == 0)                     # NaN solo (y siempre) donde M = 0
+    assert not np.isnan(X[M == 1]).any()
+    assert all(pd.notna(k).all() for k in map(np.asarray, keys))
+    stockout = fe.set_index(["Store", "Product", "week"])["demand_obs"].isna()
+    for (s, p, t), y in zip(keys, Y, strict=True):
+        weeks = [t + pd.Timedelta(weeks=h) for h in range(3)]
+        assert all(np.isnan(v) == bool(stockout.get((s, p, w), False)) for v, w in zip(y, weeks, strict=True))

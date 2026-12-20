@@ -2,15 +2,31 @@
 
 Kumo Forecast (antes NV-Tesseract Forecasting) se añadió **al final** de la comparativa, después de los
 modelos preentrenados. Es el encoder MOMENT-1-large congelado más una cabeza de previsión que se entrena
-con nuestros datos. Código: `experiments/zoo/kumo.py` y `experiments/kumo_runs.py`.
+con nuestros datos. Código: `experiments/zoo/kumo.py`, `experiments/kumo_runs.py` y
+`experiments/kumo_mascara.py`.
 
 Versiones comprobadas el 20-12-2026 en las fuentes oficiales (enlaces al final). Revísalas si pasa tiempo.
+Todos los comandos son de Linux (bash); no hay pasos de Windows.
+
+## Supuestos (comprobar en el PC antes de empezar)
+
+| | Supuesto | Cómo comprobarlo |
+|---|---|---|
+| Sistema | **Ubuntu 24.04 LTS**, x86_64 | `lsb_release -a` y `uname -m` |
+| Driver | **Serie 595 o posterior, módulos de kernel «open»** (paquete `nvidia-driver-595-open` o superior) | `nvidia-smi` (versión del driver y «CUDA Version») y `cat /proc/driver/nvidia/version` (tiene que decir «Open Kernel Module») |
+| GPU | GeForce RTX 5060, capacidad de cómputo 12.0 | `nvidia-smi --query-gpu=name,compute_cap --format=csv` |
+| Python | 3.11 (conda o uv) | `python --version` |
+
+Si la distribución no es Ubuntu, el paso 1 cambia (gestor de paquetes y nombre del paquete del driver);
+el resto es igual. Si el driver es más antiguo, el paso 3 indica qué PyTorch usar.
 
 ## 0. Lo que hay que saber antes
 
 - **RTX 5060 = Blackwell, capacidad de cómputo 12.0 (sm_120)** (tabla de NVIDIA). Necesita PyTorch
   compilado con CUDA 12.8 o posterior. Las versiones de PyTorch con CUDA 12.1-12.6 no tienen kernels para
   sm_120 y fallan con «no kernel image is available».
+- **En Linux, Blackwell solo funciona con los módulos de kernel «open» de NVIDIA**; los propietarios no lo
+  admiten (README del driver de NVIDIA).
 - **Kumo no lista Blackwell entre sus arquitecturas probadas** (su ficha menciona Ampere y Hopper,
   A100/H100). Debería funcionar con PyTorch para sm_120, pero no está garantizado: por eso el primer paso
   es `prueba`.
@@ -21,7 +37,7 @@ Versiones comprobadas el 20-12-2026 en las fuentes oficiales (enlaces al final).
   con 3.11, el mismo Python que el resto del proyecto).
 - Licencia de Kumo: Apache-2.0 (código y pesos, según el repositorio y la ficha de Hugging Face).
 
-## 1. Driver de NVIDIA
+## 1. Driver de NVIDIA (módulos «open»)
 
 Driver mínimo para Linux según las notas de versión de CUDA:
 
@@ -29,15 +45,16 @@ Driver mínimo para Linux según las notas de versión de CUDA:
 |---|---|
 | 12.8 (`cu128`) | ≥ 570.26 (12.8 GA); ≥ 570.124.06 (12.8 Update 1) |
 | 12.9 (`cu129`) | ≥ 575.51.03 |
-| 13.x (`cu130`, `cu132`, `cu134`) | ≥ 580 (compatibilidad de versión menor de 13.x; rama recomendada: R580 para 13.0, R595 para 13.2, R615 para 13.4) |
+| 13.x (`cu130`, `cu132`, `cu134`) | ≥ 580 (compatibilidad de versión menor de 13.x; rama de referencia: R580 para 13.0, R595 para 13.2, R615 para 13.4) |
 
 ```bash
-nvidia-smi                       # versión del driver y «CUDA Version» máxima que admite
-# Ubuntu: instalar el driver recomendado (propietario o «open»; para Blackwell, NVIDIA usa los módulos «open»)
+nvidia-smi                                  # versión del driver y «CUDA Version» máxima que admite
+cat /proc/driver/nvidia/version             # tiene que decir «Open Kernel Module»
+# Si falta o es antiguo (Ubuntu): ver los drivers disponibles e instalar uno «-open» de la serie 595 o posterior
 sudo ubuntu-drivers list
-sudo ubuntu-drivers install      # o: sudo apt install nvidia-driver-<versión>-open
+sudo apt install nvidia-driver-595-open     # o la serie «-open» más reciente que ofrezca ubuntu-drivers
 sudo reboot
-nvidia-smi                       # comprobar de nuevo
+nvidia-smi
 ```
 
 ## 2. Entorno de Python 3.11
@@ -49,12 +66,15 @@ conda activate retail-kumo
 
 ## 3. PyTorch con CUDA para Blackwell
 
-Elegir según la «CUDA Version» que muestre `nvidia-smi` (versiones que existen en el índice oficial de
-PyTorch para Python 3.11 en Linux x86_64):
+Elegir según el driver que muestre `nvidia-smi` (versiones que existen en el índice oficial de PyTorch
+para Python 3.11 en Linux x86_64):
 
 ```bash
-# Driver ≥ 595 (CUDA 13.2 o superior en nvidia-smi): la última versión de PyTorch
+# Driver ≥ 595 (supuesto; CUDA 13.2 o superior en nvidia-smi): la última versión de PyTorch
 pip install "torch==2.16.0" --index-url https://download.pytorch.org/whl/cu132
+
+# Driver 580-594 (CUDA 13.0-13.1): la última versión de PyTorch con wheels cu130
+pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cu130
 
 # Driver 570-579 (CUDA 12.8-12.9): la última versión de PyTorch con wheels cu128
 pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cu128
@@ -92,47 +112,50 @@ pip install -r requirements-kumo.txt     # resto de dependencias (pandas < 3, ml
 
 ```bash
 python experiments/kumo_runs.py prueba       # 1. instalación, GPU y tiempos con 2 semanas de pedido
-python experiments/kumo_mascara.py           # 2. máscara frente a relleno a ceros (20 series con huecos)
+python experiments/kumo_mascara.py           # 2. ¿tiene efecto la máscara? (20 series con roturas)
 python experiments/kumo_runs.py comprobar    # 3. dos entrenamientos con la misma semilla → ¿iguales?
 python experiments/kumo_runs.py congelado    # 4. cabeza entrenada una vez (datos anteriores al 02-01-2023)
 python experiments/kumo_runs.py sistema      # 5. cabeza reentrenada al empezar cada uno de los 17 lotes
 ```
 
-**Paso 2, la máscara de las roturas (desviación del uso de serie de Kumo).** Kumo rellena los valores
-nulos con ceros; su alternativa para datos con huecos (`handle_missingness=True`) carga otro checkpoint,
-incompatible con entrenar nuestra cabeza. Aquí las semanas sin stock van con `input_mask = 0`, para no
-tratarlas como demanda cero. Según el código de MOMENT en Kumo-Forecast (`backbone.py`, `forecast()`):
+### Las roturas de stock: NaN con máscara (decidido antes de ejecutar en el PC)
+
+**Decisión, tomada a priori (21-12-2026), antes de ejecutar nada en el PC:** las semanas sin stock se
+pasan a Kumo como **NaN con `input_mask = 0`**, al entrenar la cabeza y al predecir (las dos usan
+`kumo.windows`). Es una **desviación del uso de serie de Kumo**, que rellena los nulos con ceros (su
+alternativa para datos con huecos, `handle_missingness=True`, carga otro checkpoint, incompatible con
+entrenar nuestra cabeza). El motivo es el código de MOMENT en Kumo-Forecast (`backbone.py`, `forecast()`):
 
 - **Normalización (RevIN):** la media y la desviación de cada serie se calculan solo con los puntos con
-  máscara 1, así que los huecos interiores no cuentan, igual que el relleno inicial.
-- **Valores:** después de normalizar se normalizan *todos* los puntos y los NaN pasan a 0. Un hueco
-  pasado como 0 con máscara 0 (lo que hace `kumo.windows` ahora) entra en el parche como −media/desviación;
-  pasado como NaN entraría como la media de la serie. El embedding de los parches no usa la máscara al
-  prever (`mask=torch.ones_like(...)`).
+  máscara 1, así que los huecos quedan fuera, igual que el relleno inicial.
+- **Valores:** después se normalizan *todos* los puntos y los NaN pasan a 0, es decir, a la media de la
+  serie. Un hueco pasado como 0 entraría como −media/desviación, que equivale a demanda cero en la rotura:
+  justo lo que se quiere evitar. El embedding de los parches no usa la máscara al prever.
 - **Atención por parches:** el encoder trabaja con parches de 8 semanas y un parche solo entra en la
-  atención si sus 8 puntos tienen máscara 1. Un parche **parcialmente** enmascarado (una sola rotura)
-  queda fuera de la atención entero, como si no tuviera datos; aun así su salida del encoder llega a la
-  cabeza, que aplana todos los parches.
+  atención si sus 8 puntos tienen máscara 1. Un parche con **algún** hueco queda fuera de la atención
+  entero; aun así **su salida del encoder llega a la cabeza**, que aplana todos los parches.
 
-`kumo_mascara.py` compara, con la misma cabeza y semilla, tres formas de pasar los huecos («mascara»,
-«mascara_nan» y «ceros») en las 20 series con más roturas y **se detiene con error si «mascara» y «ceros»
-dan previsiones idénticas**: en ese caso no hay que lanzar los pasos 4 y 5.
+**Paso 2 (`kumo_mascara.py`) solo comprueba que la máscara tiene efecto; no elige variante.** Con la misma
+cabeza y semilla, en las 20 series con más roturas, compara la variante principal (NaN con máscara 0) con
+dos comprobaciones: 0 con máscara 0 y relleno a ceros (0 con máscara 1, como Kumo de serie). **Se detiene
+con error si la principal y el relleno a ceros dan previsiones idénticas**: en ese caso no hay que lanzar
+los pasos 4 y 5. Las comprobaciones nunca se usan para elegir cómo pasar las roturas.
 
-En la ejecución completa (pasos 4 y 5) la máscara es la misma al entrenar la cabeza y al predecir (las dos
-usan `kumo.windows`), y `kumo_<variante>_mascara.csv` registra el porcentaje de puntos enmascarados
-(huecos sobre los puntos con historia, relleno inicial, parches con algún hueco y total).
+En la ejecución completa (pasos 4 y 5), `kumo_<variante>_mascara.csv` registra el porcentaje de puntos
+enmascarados (huecos sobre los puntos con historia, relleno inicial, parches con algún hueco y total).
 
 Después, copiar `experiments/cache/phase4/` al Mac. El análisis (método de agregación por calibración,
 percentil de validación y costes por lote) lo hace el cuaderno 05 con las mismas funciones que los
 clásicos.
 
 Si `prueba` falla con «no kernel image» o «sm_120 is not compatible», el PyTorch instalado no tiene
-kernels para Blackwell: revisar el paso 3. Si Kumo falla por algo propio de la arquitectura, ejecutar
-en CPU (`KumoConfig(device="cpu")`) solo para comprobar el resto del código, y anotarlo.
+kernels para Blackwell: revisar los pasos 1 y 3. Si Kumo falla por algo propio de la arquitectura,
+ejecutar en CPU (`KumoConfig(device="cpu")`) solo para comprobar el resto del código, y anotarlo.
 
 ## Fuentes oficiales
 
-- Índice de wheels de PyTorch (versiones por variante de CUDA): https://download.pytorch.org/whl/cu132/torch/ y https://download.pytorch.org/whl/cu128/torch/
+- Índice de wheels de PyTorch (versiones por variante de CUDA): https://download.pytorch.org/whl/cu132/torch/, https://download.pytorch.org/whl/cu130/torch/ y https://download.pytorch.org/whl/cu128/torch/
 - Drivers mínimos por versión de CUDA: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+- Blackwell solo con módulos de kernel «open» (README del driver 595.84): https://download.nvidia.com/XFree86/Linux-x86_64/595.84/README/kernel_open.html
 - Capacidad de cómputo de la GeForce RTX 5060 (12.0): https://developer.nvidia.com/cuda-gpus
 - Kumo Forecast: https://huggingface.co/nvidia/Kumo-Forecast y https://github.com/NVIDIA/Kumo-TS (carpeta Kumo-Forecast)

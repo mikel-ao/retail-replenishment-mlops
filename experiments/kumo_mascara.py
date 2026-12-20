@@ -1,19 +1,20 @@
-"""Fase 4, primer paso tras `kumo_runs.py prueba`: ¿cambia algo la máscara de las roturas en Kumo/MOMENT?
+"""Fase 4, primer paso tras `kumo_runs.py prueba`: ¿tiene efecto la máscara de las roturas en Kumo/MOMENT?
 
     KUMO_DIR=~/src/Kumo-TS/Kumo-Forecast python experiments/kumo_mascara.py
 
-Mismo modelo (encoder congelado y cabeza recién creada con semilla fija), las 20 series con más semanas sin
-stock en el contexto de una semana de pedido, y tres formas de pasar los huecos interiores (el relleno
-inicial va siempre con máscara 0):
+La variante de la comparativa está decidida de antemano (antes de ejecutar nada en el PC): las semanas sin
+stock van como **NaN con input_mask = 0** (kumo.windows). Este script no elige variante: solo comprueba que
+la máscara tiene efecto. Con el mismo modelo (encoder congelado y cabeza recién creada con semilla fija) y
+las 20 series con más roturas en el contexto de una semana de pedido, compara:
 
-  mascara       valor 0 e input_mask = 0   (lo que hace kumo.windows ahora mismo)
-  mascara_nan   NaN e input_mask = 0       (tras la normalización, el hueco vale la media de la serie)
-  ceros         valor 0 e input_mask = 1   (lo que hace Kumo de serie: rellena los nulos con ceros)
+  principal     NaN e input_mask = 0      (la de la comparativa)
+  cero_mascara  0 e input_mask = 0        (comprobación: el valor del hueco importa)
+  ceros         0 e input_mask = 1        (comprobación: lo que hace Kumo de serie)
 
-Compara la salida del encoder y las previsiones. Si «mascara» y «ceros» dan previsiones idénticas, la
-máscara no hace nada: el script se detiene con error y no hay que lanzar la ejecución completa. La cabeza
-no está entrenada, así que las previsiones no son buenas; lo que importa es si cambian.
-Resultado en experiments/cache/phase4/prueba_mascara.csv.
+El relleno inicial va siempre como NaN con máscara 0. Si «principal» y «ceros» dan previsiones idénticas,
+la máscara no hace nada: el script se detiene con error y no hay que lanzar la ejecución completa. Las
+comprobaciones nunca sirven para elegir variante. La cabeza no está entrenada, así que las previsiones no
+son buenas; lo que importa es si cambian. Resultado en experiments/cache/phase4/prueba_mascara.csv.
 """
 import os
 import sys
@@ -35,12 +36,14 @@ N = 20
 
 
 def variants(X: np.ndarray, M: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """A partir de kumo.windows (huecos y relleno a 0 con máscara 0), las tres formas de pasar los huecos."""
+    """A partir de kumo.windows (huecos y relleno como NaN con máscara 0): la principal y las dos
+    comprobaciones. Solo cambian los huecos interiores; el relleno inicial queda igual en las tres."""
     started = np.maximum.accumulate(M > 0, axis=1)       # desde la primera semana con dato
     gap = started & (M == 0)
-    return {"mascara": (X, M),
-            "mascara_nan": (np.where(gap, np.nan, X).astype(np.float32), M),
-            "ceros": (X, np.where(gap, 1.0, M).astype(np.float32))}
+    zeros = np.where(gap, 0.0, X).astype(np.float32)
+    return {"principal": (X, M),
+            "cero_mascara": (zeros, M),
+            "ceros": (zeros, np.where(gap, 1.0, M).astype(np.float32))}
 
 
 def mask_stats(M: np.ndarray) -> dict:
@@ -79,7 +82,7 @@ def main():
         hook.remove()
         emb[name] = captured["h"]
     rows = []
-    for a, b in (("mascara", "ceros"), ("mascara_nan", "ceros"), ("mascara", "mascara_nan")):
+    for a, b in (("principal", "ceros"), ("principal", "cero_mascara"), ("cero_mascara", "ceros")):
         d = np.abs(out[a] - out[b])
         rows.append({"comparación": f"{a} frente a {b}", "máx. |Δ| previsión": float(d.max()),
                      "media |Δ| previsión": float(d.mean()),
@@ -91,7 +94,8 @@ def main():
     path.mkdir(parents=True, exist_ok=True)
     res.to_csv(path / "prueba_mascara.csv", index=False)
     if rows[0]["máx. |Δ| previsión"] == 0:
-        sys.exit("PARAR: la máscara y el relleno a ceros dan previsiones idénticas. No lanzar la ejecución completa.")
+        sys.exit("PARAR: la variante principal (NaN con máscara) y el relleno a ceros dan previsiones idénticas: "
+                 "la máscara no tiene efecto. No lanzar la ejecución completa.")
 
 
 if __name__ == "__main__":

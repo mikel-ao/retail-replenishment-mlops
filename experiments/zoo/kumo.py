@@ -12,11 +12,17 @@ Protocolo (el mismo que los clásicos de la fase 1, porque Kumo solo da previsio
   - Información hasta t-1: para la semana de pedido t, el contexto de cada serie acaba en t-1 y se prevén
     t, t+1 y t+2 (horizonte 3). Muestras de entrenamiento: (serie, t) con t+2 anterior al corte, es decir,
     con la demanda de las 3 semanas ya conocida.
-  - Demanda censurada: las semanas sin stock entran con `input_mask = 0` (MOMENT las ignora al normalizar
-    y al resumir los parches) y no cuentan en la pérdida (MSE enmascarado). Nunca se rellenan con cero
-    como dato.
+  - Demanda censurada: las semanas sin stock entran como **NaN con `input_mask = 0`**, igual al entrenar
+    la cabeza y al predecir, y no cuentan en la pérdida (MSE enmascarado). Es una **desviación del uso de
+    serie de Kumo**, que rellena los nulos con ceros; se decidió antes de ejecutar nada en el PC, porque
+    un 0 entraría en el modelo como −media/desviación, es decir, como demanda cero en las roturas.
+    Lo que hace MOMENT con la máscara (backbone.py de Kumo-Forecast, `forecast()`):
+      · los huecos quedan **fuera de la normalización** (RevIN calcula media y desviación solo con los
+        puntos con máscara 1) y, al ser NaN, tras normalizar valen 0, la media de la serie;
+      · la atención va por parches de 8 semanas y un parche con **algún** hueco queda **fuera de la
+        atención** entero; **su salida del encoder sí llega a la cabeza**, que aplana todos los parches.
   - Contexto de 256 semanas (la longitud mínima que admite Kumo); las series son más cortas, así que se
-    rellenan por la izquierda con `input_mask = 0`.
+    rellenan por la izquierda con NaN y `input_mask = 0`.
   - Percentil: residuos empíricos y método de agregación elegido por calibración, percentil por coste
     de validación (classical.offsets / phase1.classical_decisions), con la misma regla de ampliación.
   - Validación sin fuga: las previsiones de las semanas de pedido anteriores al primer lote (residuos de
@@ -68,7 +74,11 @@ def demand_matrix(fe: pd.DataFrame) -> pd.DataFrame:
 
 def windows(mat: pd.DataFrame, origins, seq_len: int = SEQ_LEN, with_target: bool = True):
     """Para cada semana de pedido t y serie: contexto hasta t-1 (rellenado a la izquierda), máscara y,
-    si `with_target`, la demanda de t, t+1 y t+2. Devuelve arrays y las claves (Store, Product, t)."""
+    si `with_target`, la demanda de t, t+1 y t+2. Devuelve arrays y las claves (Store, Product, t).
+
+    X: demanda observada; NaN en las semanas sin stock y en el relleno inicial, y **solo** ahí.
+    M: 1 donde hay dato y 0 donde X es NaN (nunca NaN). Y: demanda de t..t+2, NaN si no hubo stock
+    (esas semanas no cuentan en la pérdida)."""
     weeks = mat.columns
     pos = {w: i for i, w in enumerate(weeks)}
     vals = mat.to_numpy(np.float32)
@@ -90,7 +100,7 @@ def windows(mat: pd.DataFrame, origins, seq_len: int = SEQ_LEN, with_target: boo
         X.append(x[exists])
         M.append(~np.isnan(x[exists]))
         keys += [(s, p, t) for (s, p) in mat.index[exists]]
-    X = np.nan_to_num(np.concatenate(X), nan=0.0)
+    X = np.concatenate(X).astype(np.float32)           # NaN donde M = 0 (ver el docstring del módulo)
     M = np.concatenate(M).astype(np.float32)
     Y = np.concatenate(Y) if with_target else None
     return X, M, Y, keys
