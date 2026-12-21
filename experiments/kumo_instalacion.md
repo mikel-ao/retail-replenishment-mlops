@@ -280,4 +280,8 @@ Qué mirar en cada paso: `prueba` imprime el entorno (tiene que salir la RTX 506
 y los tiempos; `kumo_mascara.py` termina con error si la máscara no tiene efecto; `parches` deja
 `kumo_parches.csv`; `comprobar` tiene que dar `máx. |Δ| = 0` (si no, anotarlo: el entrenamiento en GPU no
 sería determinista); `congelado` y `sistema` dejan las previsiones, los entrenamientos, la máscara y el
-respaldo en `experiments/cache/phase4/`.
+respaldo en `experiments/cache/phase4/`. Cada paso de `kumo_runs.py` guarda además `kumo_<paso>_entorno.json` con el
+commit de Kumo-TS (`git -C $KUMO_DIR rev-parse HEAD`), si tenía cambios sin confirmar, el commit de este
+repositorio y las versiones de Python, torch, CUDA, cuDNN y driver; si `KUMO_DIR` no está definido o no es
+un repositorio git, para con error antes de cargar datos (clonar Kumo-TS con `git clone`, no descargar el
+zip).

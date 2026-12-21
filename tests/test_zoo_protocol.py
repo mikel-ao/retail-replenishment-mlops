@@ -287,3 +287,29 @@ def test_kumo_census_counts_window_types():
                  "sin parche completo": 1, "sin parche completo, finitas": 1, "sin parche completo, no finitas": 0}
     c = kumo.census(_FakeHead(min_obs=5), mat, [t], fe, with_target=False)
     assert c["sin parche completo, finitas"] == 0 and c["sin parche completo, no finitas"] == 1
+
+
+def test_kumo_runs_records_kumo_commit(tmp_path):
+    """kumo_runs.py guarda el commit de Kumo-TS (git -C $KUMO_DIR rev-parse HEAD) y para con error si
+    KUMO_DIR no está definido o no es un repositorio git. Sin torch ni modelo."""
+    import subprocess
+
+    from experiments import kumo_runs
+    repo = tmp_path / "Kumo-TS"
+    sub = repo / "Kumo-Forecast"                      # KUMO_DIR apunta a un subdirectorio del repositorio
+    sub.mkdir(parents=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    (sub / "model.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "c"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    rec = kumo_runs.kumo_commit(str(sub))
+    assert rec["kumo_commit"] == head and len(head) == 40 and rec["kumo_cambios_sin_confirmar"] is False
+    (sub / "model.py").write_text("x = 2\n")
+    assert kumo_runs.kumo_commit(str(sub))["kumo_cambios_sin_confirmar"] is True
+    plain = tmp_path / "sin_git"
+    plain.mkdir()
+    for bad in (str(plain), str(tmp_path / "no_existe"), None, ""):
+        with pytest.raises(SystemExit):
+            kumo_runs.kumo_commit(bad)

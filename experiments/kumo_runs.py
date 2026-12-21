@@ -16,12 +16,18 @@ entrenamiento y con el respaldo del benchmark al predecir.
 Resultados en experiments/cache/phase4/: kumo_parches.csv (recuento por tipo de ventana),
 kumo_<variante>.parquet (formato de los clásicos),
 kumo_<variante>_entrenamientos.csv, kumo_<variante>_mascara.csv (porcentaje de puntos enmascarados) y
-kumo_<variante>_respaldo.csv (filas con la previsión del benchmark como respaldo, y por qué).
+kumo_<variante>_respaldo.csv (filas con la previsión del benchmark como respaldo, y por qué) y
+kumo_<paso>_entorno.json (commit de Kumo-TS, si tenía cambios sin confirmar, commit de este repositorio y
+versiones de Python, torch, CUDA, cuDNN y driver). KUMO_DIR tiene que ser un repositorio git: si no lo es,
+o no está definido, el script para con error antes de cargar datos.
 La máscara es la misma al entrenar la cabeza y al predecir: las dos usan kumo.windows.
 El análisis (percentil de validación y costes) se hace luego en el Mac con el cuaderno 05, igual que para
 los clásicos.
 """
+import json
 import os
+import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -57,6 +63,49 @@ def environment() -> str:
     return f"torch {torch.__version__} · CUDA {torch.version.cuda} · {gpu} · capacidad {cap}"
 
 
+def _git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def kumo_commit(kumo_dir: str | None) -> dict:
+    """Commit de Kumo-TS en KUMO_DIR (git -C $KUMO_DIR rev-parse HEAD). Para con error si KUMO_DIR no
+    está definido o no es un repositorio git: sin el commit, los resultados no se pueden reproducir."""
+    if not kumo_dir:
+        sys.exit("KUMO_DIR no está definido: export KUMO_DIR=~/src/Kumo-TS/Kumo-Forecast")
+    path = Path(kumo_dir).expanduser()
+    try:
+        commit = _git(path, "rev-parse", "HEAD")
+        dirty = bool(_git(path, "status", "--porcelain"))
+    except (subprocess.CalledProcessError, FileNotFoundError, NotADirectoryError) as e:
+        sys.exit(f"KUMO_DIR={kumo_dir} no es un repositorio git (o no tiene commits): {e}")
+    return {"kumo_dir": str(path), "kumo_commit": commit, "kumo_cambios_sin_confirmar": dirty}
+
+
+def driver_version() -> str:
+    try:
+        return subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "sin nvidia-smi"
+
+
+def environment_record(kumo_dir: str | None) -> dict:
+    """Con qué se obtuvieron los resultados de Kumo: commits, versiones y GPU."""
+    import torch
+    rec = kumo_commit(kumo_dir)
+    try:
+        repo = _git(ROOT, "rev-parse", "HEAD")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        repo = "desconocido"
+    cuda = torch.cuda.is_available()
+    return {**rec, "repo_commit": repo, "python": platform.python_version(), "torch": torch.__version__,
+            "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version(), "driver": driver_version(),
+            "gpu": torch.cuda.get_device_name(0) if cuda else "sin GPU",
+            "capacidad": list(torch.cuda.get_device_capability(0)) if cuda else None,
+            "fecha": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
 def parches(fe, mat) -> pd.DataFrame:
     """Cuántas ventanas hay de cada tipo, al entrenar (la cabeza del último lote, que ve todas las semanas
     de entrenamiento) y al predecir (2022 y lotes), y cuántas de las que no tienen ningún parche completo
@@ -78,12 +127,15 @@ def main(args):
     include = "--incluir-sin-parche" in args
     args = [a for a in args if a != "--incluir-sin-parche"]
     step = args[0]
+    record = {"paso": step, "incluir_sin_parche": include, **environment_record(os.environ.get("KUMO_DIR"))}
     print(environment(), "· incluir ventanas sin parche completo:", include, flush=True)
+    print(f"Kumo-TS {record['kumo_commit']} · driver {record['driver']}", flush=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / f"kumo_{step}_entorno.json").write_text(json.dumps(record, indent=2, ensure_ascii=False))
     df, _ = harness.dataset()
     fe = lagged.build_features(df, 1)
     mat = kumo.demand_matrix(fe)
     expected = fe[["Store", "Product", "week"]]
-    OUT.mkdir(parents=True, exist_ok=True)
     if step == "parches":
         res = parches(fe, mat)
         res.to_csv(OUT / "kumo_parches.csv", index=False)
