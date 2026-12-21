@@ -21,7 +21,7 @@ Hybrid Prophet + XGBoost, after Elorza, Segura and Castellano (2026):
 ## Simulated production
 
 Data from April 2021 to June 2024. The model is trained on data up to 26-12-2022 and the rest is replayed as
-**17 batches of 4 weeks** (January 2023 – April 2024), one Airflow run per batch. Per batch:
+**16 batches of 4 weeks and one of 3** (67 order weeks, January 2023 – April 2024), one Airflow run per batch. Per batch:
 
 1. **Ingestion.** Actual sales and the forecasts of the production model (`@champion`) and of a copy that is
    never retrained (`@frozen`, the reference) are stored.

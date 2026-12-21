@@ -46,7 +46,7 @@ MODELS = {
     "benchmark (3 semanas)": ("benchmark calibrado (3 semanas de cobertura)", "SupChains (VN2)", "regla",
                               "VN2 benchmark · 3-week cover (SupChains)"),
     "benchmark + percentil": ("benchmark + percentil", "SupChains (VN2)", "regla",
-                              "VN2 benchmark + quantile (SupChains)"),
+                              "VN2 benchmark + percentile (SupChains)"),
     "benchmark": ("benchmark publicado (4 semanas de cobertura)", "SupChains (VN2)", "regla",
                   "VN2 benchmark · 4-week cover (SupChains)"),
     "benchmark (t-3)": ("benchmark publicado con información hasta t-3", "SupChains (VN2)", "regla",
@@ -178,7 +178,9 @@ def write_csv(tab: pd.DataFrame) -> None:
     for c in ("coste_lotes_1_17", "coste_sd_semillas", "coste_lotes_1_13", "coste_lotes_14_17",
               "frente_al_benchmark_calibrado"):
         out[c] = out[c].round(2)
-    for c in ("wape", "wape_sd_semillas", "cobertura", "s_sobre_y3"):
+    for c in ("wape", "wape_sd_semillas"):        # 3 decimales, como en el README y el artículo
+        out[c] = out[c].round(3)
+    for c in ("cobertura", "s_sobre_y3"):
         out[c] = out[c].round(4)
     CSV.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(CSV, index=False)
@@ -272,6 +274,10 @@ def fig_b(tab: pd.DataFrame) -> list[Path]:
                        "c83": t.loc[f"{b} (p 0,83)", "coste_lotes_1_17"]} for b in bases]).sort_values("val",
                                                                                                     ascending=False)
     bench = t.loc[CALIBRATED, "coste_lotes_1_17"]
+    # La regla: cobertura publicada (4 semanas) frente a la elegida en la validación (3 semanas).
+    rule = pd.DataFrame([{"base": "benchmark (cobertura)", "tipo": "regla", "val": bench, "p": np.nan,
+                          "c83": t.loc["benchmark", "coste_lotes_1_17"]}])
+    d = pd.concat([d, rule]).sort_values("val", ascending=False)
     fig, ax = plt.subplots(figsize=(6.5, 5.0))
     y = np.arange(len(d))
     for yi, (_, r) in zip(y, d.iterrows(), strict=True):
@@ -281,22 +287,24 @@ def fig_b(tab: pd.DataFrame) -> list[Path]:
                 markeredgewidth=1.5, linestyle="")
         ax.plot(r["val"], yi, marker=mk, markersize=7, color=col, markeredgecolor="white", markeredgewidth=0.8,
                 linestyle="")
-        ax.annotate(f"p={r['p']:.2f}", (r["val"], yi), xytext=(-7, 0), textcoords="offset points", ha="right",
+        tag = "3 wk" if np.isnan(r["p"]) else f"p={r['p']:.2f}"
+        ax.annotate(tag, (r["val"], yi), xytext=(-7, 0), textcoords="offset points", ha="right",
                     va="center", fontsize=6.3, color="#444444",
                     bbox=dict(facecolor="white", edgecolor="none", pad=0.6))
     ax.axvline(bench, color="#191919", linewidth=1, linestyle="--")
     ax.text(bench, -0.75, f" calibrated benchmark €{bench:,.0f}", fontsize=7, va="top")
     ax.set_ylim(-1.2, len(d) - 0.3)
-    ax.set_yticks(y, [MODELS[b][3] for b in d["base"]])
+    ax.set_yticks(y, ["VN2 benchmark · 4 → 3-week cover (SupChains)" if b == "benchmark (cobertura)"
+                      else MODELS[b][3] for b in d["base"]])
     ax.xaxis.set_major_formatter(euros)
     ax.set_xlim(42000, d["c83"].max() * 1.03)
     ax.grid(axis="y", visible=False)
     ax.set_xlabel("Total cost, 17 batches")
     ax.set_title("(b) The ordering policy weighs more than the model")
     handles = [plt.Line2D([], [], marker="o", color="#555555", markerfacecolor="white", linestyle="",
-                          markersize=6, label="percentile 0.833 (critical ratio)"),
+                          markersize=6, label="p = 0.833 · rule: 4-week cover"),
                plt.Line2D([], [], marker="o", color="#555555", linestyle="", markersize=6,
-                          label="percentile chosen on 2022 validation")]
+                          label="validated p · rule: 3-week cover")]
     leg = ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.1), fontsize=7.5)
     ax.add_artist(leg)
     type_legend(ax, set(d["tipo"]), loc="upper left", bbox_to_anchor=(0.48, -0.1), fontsize=7.5, ncol=2)
@@ -316,7 +324,7 @@ def fig_c(tab: pd.DataFrame) -> list[Path]:
         ax.plot(r["wape"], r["coste_lotes_1_17"], marker=mk, color=col, markersize=7, markeredgecolor="white",
                 markeredgewidth=0.8, linestyle="")
     short = {"benchmark (3 semanas)": ("VN2 benchmark · 3-week cover", (7, -2)),
-             "benchmark + percentil": ("VN2 benchmark + quantile", (6, 2)),
+             "benchmark + percentil": ("VN2 benchmark + percentile", (6, 2)),
              "sistema (retardo 3)": ("Hybrid · retrained · lag 3", (0, -13)),
              "sistema (retardo 1)": ("Hybrid · retrained · lag 1", (-8, 0)),
              "chronos2_cov": ("Chronos-2 + covariates", (6, -3)), "chronos2": ("Chronos-2", (6, -3)),
@@ -397,7 +405,7 @@ def fig_e(ns: dict) -> list[Path]:
     ax.plot(g.mean().index, g.mean(), color=col_h, marker="o", markersize=4.5, linewidth=2,
             label="Hybrid · lag 3: mean and range of 10 seeds")
     ax.plot(bv.index, bv.values, color=col_b, marker="s", markersize=4.5, linewidth=2,
-            label="VN2 benchmark + quantile (SupChains)")
+            label="VN2 benchmark + percentile (SupChains)")
     ax.axhline(cov3, color=col_b, linewidth=1, linestyle=":",
                label=f"VN2 benchmark · {ns['cov_star']}-week cover, no percentile (SupChains)")
     for p, y, txt in ((p_h, g.mean().loc[p_h], f"chosen p={p_h:.2f}"),

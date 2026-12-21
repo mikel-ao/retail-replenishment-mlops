@@ -12,16 +12,17 @@ MLOps system for weekly replenishment (599 series).
 ## Key results
 
 **Question: retrained tabular ML or time-series foundation models?** Same simulator, same information at
-order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
+order time and the same 16 batches of 4 weeks and one of 3 (67 order weeks, January 2023 – April 2024):
 
-- **The ordering policy weighs more than any model.** Choosing the target percentile on the 2022 validation
-  (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model, more
-  than any change of model.
+- **The target percentile weighs more than the gap between models.** Choosing the target percentile on the 2022 validation
+  (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model. For
+  every model, the single-period critical ratio costs more than the gap between that model and the best model
+  at validated percentiles.
 - **With the calibrated policy, tabular ML beats the foundation models**: €52,227 ± 198 (mean ± s.d. over 10
   seeds) against €57,761–61,271 for the zero-shot models (**€5,500–9,000** more) and €65,618–67,212 for Kumo.
 - **The calibrated rule beats both.** The VN2 benchmark with its weeks of cover chosen on the same validation
   costs €51,823: **~0.8 % less** than tabular ML (mean of 10 seeds; 1.1 % less than the production run, seed
-  42) and 11–30 % less than the foundation models.
+  42); the foundation models cost 11.5–29.7 % more.
 - **The best WAPE does not give the lowest cost.** The zero-shot foundation models have the best mean forecast
   (WAPE 0.544–0.548 vs. 0.563), but cost more: the cost depends on the 3-week quantile, not on the accuracy of the mean forecast.
 - **Production goes from €59,453 to €52,409** with the validated percentile and all models trained in one
@@ -33,7 +34,7 @@ order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
 
 ## The problem
 
-Data: the VN2 Inventory Planning Challenge (Vandeput, 2025), weekly sales of 599 store × product series with
+Data: the VN2 Inventory Planning Challenge (Vandeput, 2026), weekly sales of 599 store × product series with
 anonymized products and stores, from April 2021 to June 2024.
 
 - **Costs**: €1 per unit of lost sales (shortage) and €0.20 per unit and week of stock left on hand at the end
@@ -89,6 +90,9 @@ Details (percentile aggregation, covariates, validation curves, extra variants):
 
 ## Results
 
+Paper: [*Policy before model: a cost-based comparison of retrained gradient-boosted trees and time-series
+foundation models for weekly replenishment*](docs/paper/paper.pdf) (tag `paper-v1`).
+
 Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full table, also with percentile
 0.833 for every model: [`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv).
 
@@ -97,7 +101,7 @@ Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full 
 | VN2 benchmark, 3 weeks of cover (calibrated) | rule | — | 51,823 | 41,639 | 10,184 | 0.584 |
 | Hybrid, retrained per batch, lag 3 | tabular ML | 0.65 | 52,227 ± 198 | 41,362 | 10,865 | 0.563 |
 | Hybrid, retrained per batch, lag 1 | tabular ML | 0.65 | 52,543 ± 381 | 41,621 | 10,922 | 0.551 |
-| VN2 benchmark + quantile | rule | 0.55 | 53,527 | 42,752 | 10,775 | 0.584 |
+| VN2 benchmark + percentile | rule | 0.55 | 53,527 | 42,752 | 10,775 | 0.584 |
 | Hybrid, no retraining, lag 3 | tabular ML | 0.65 | 54,142 ± 358 | 42,218 | 11,923 | 0.575 |
 | Chronos-2 + covariates | foundation, zero-shot | 0.70 | 57,761 | 43,709 | 14,052 | 0.544 |
 | VN2 benchmark, 4 weeks of cover (published) | rule | — | 57,870 | 46,003 | 11,868 | 0.584 |
@@ -106,8 +110,11 @@ Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full 
 | TimesFM 2.5 | foundation, zero-shot | 0.75 | 61,251 | 48,066 | 13,185 | 0.546 |
 | TiRex | foundation, zero-shot | 0.70 | 61,271 | 47,217 | 14,054 | 0.548 |
 | Croston SBA | classical | 0.70 | 62,648 | 47,638 | 15,009 | 0.600 |
+| Seasonal naive | classical | 0.60 | 63,775 | 49,542 | 14,233 | 0.742 |
+| TSB | classical | 0.70 | 64,008 | 48,319 | 15,689 | 0.610 |
 | Kumo, fixed head | foundation, trained head | 0.75 | 65,618 | 50,379 | 15,239 | 0.624 |
 | Kumo, head retrained per batch | foundation, trained head | 0.75 | 67,212 | 49,978 | 17,234 | 0.610 |
+| AutoETS | classical | 0.70 | 72,279 | 52,857 | 19,422 | 0.610 |
 
 ![Cost with the percentile chosen on 2022 validation](docs/img/comparativa/a_coste_por_modelo.png)
 
@@ -162,8 +169,8 @@ Everything runs with Docker Compose on an 8 GB laptop (Docker Desktop with 6 GB)
   features; XGBoost (Tweedie) forecasts the weekly mean of each series; a quantile XGBoost forecasts the target
   level, the **0.65 percentile** of 3-week demand (`QUANTILE_ALPHA` in `src/retail/config.py`). Row features
   use data up to *t−3* (`tests/test_features.py`).
-- **Simulated production**: the model is trained on data up to 26-12-2022; the rest arrives as 17 batches of
-  4 weeks, one Airflow run each (`vn2_ingesta`, catchup).
+- **Simulated production**: the model is trained on data up to 26-12-2022; the rest arrives as 16 batches of
+  4 weeks and one of 3 (67 order weeks), one Airflow run each (`vn2_ingesta`, catchup).
 - **Monitoring** per batch: WAPE of `@champion` and of a never-retrained copy (`@frozen`), Evidently drift
   (Jensen-Shannon distance on 5 features), data-quality checks and simulated order costs, in Postgres and
   Grafana. Retraining is triggered if WAPE exceeds the reference by 10 % or if at least 30 % of the features
@@ -261,9 +268,15 @@ python scripts/simulate.py --reset
 - API: [localhost:9696/docs](http://localhost:9696/docs).
 - Monitoring tables to CSV: `python scripts/export_results.py` (writes to `docs/export/`).
 
-**5. Model comparison** (from the caches in `experiments/cache/`, without retraining)
+**5. Model comparison** (from the caches, without retraining)
+
+The caches that notebook 05 and the figures read (forecasts and runs of every model; Kumo's are already in
+the repository) are in `vn2-paper-v1-cache.tar.gz` (95 MB), attached to the GitHub release
+[`paper-v1`](https://github.com/mikel-ao/retail-replenishment-mlops/releases/tag/paper-v1). The first command
+downloads it, checks its SHA256 sum and unpacks it into `experiments/cache/`:
 
 ```bash
+python experiments/descargar_caches.py
 python experiments/run_notebook.py experiments/nb05_comparativa.py notebooks/05_comparativa_modelos.ipynb
 python experiments/figuras_comparativa.py
 ```
@@ -285,7 +298,7 @@ Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LIC
 
 ## References
 
-- Vandeput, N. (2025). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo.
+- Vandeput, N. (2026). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo.
   https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
 - Elorza, M., Segura, S. and Castellano, E. (2026). Reducing product waste within the retail industry: a
   post-COVID-19 era study on enhancing demand prediction with hybrid prediction models. *Applied Economics*,

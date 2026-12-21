@@ -17,3 +17,9 @@ docs/memoria/*.xdv
 
 # Cachés de experiments/ (previsiones intermedias, se regeneran)
 experiments/cache/
+
+# Borradores de revisión del artículo (no se versionan)
+docs/paper/review/
+
+# Archivo de cachés que se adjunta a la release paper-v1 (no se versiona)
+dist/

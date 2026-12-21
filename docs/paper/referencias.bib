@@ -1,0 +1,323 @@
+% Bibliografía del proyecto VN2 · retail-replenishment-mlops
+% Verificada en diciembre de 2026 contra las páginas de las revistas, arXiv o repositorios.
+
+% ---------------------------------------------------------------- Datos y estado del arte de VN2
+@misc{vn2dataset,
+  author       = {Vandeput, Nicolas},
+  title        = {{VN2} Inventory Planning Challenge},
+  year         = {2026},
+  howpublished = {Version v1.0.1. SupChains, Zenodo. doi:
+                  \href{https://doi.org/10.5281/zenodo.23265416}{10.5281/zenodo.23265416}}
+}
+
+@misc{szablowski2026vn2,
+  author       = {Szab{\l}owski, Bartosz},
+  title        = {One Global Model, Many Behaviors: Stockout-Aware Feature Engineering and Dynamic Scaling for
+                  Multi-Horizon Retail Demand Forecasting with a Cost-Aware Ordering Policy ({VN2} Winner Report)},
+  year         = {2026},
+  eprint       = {2601.18919},
+  archiveprefix= {arXiv},
+  primaryclass = {cs.LG},
+  howpublished = {arXiv:2601.18919},
+  url          = {https://arxiv.org/abs/2601.18919}
+}
+
+% ---------------------------------------------------------------- Modelo híbrido Prophet + XGBoost
+@article{taylor2018prophet,
+  author  = {Taylor, Sean J. and Letham, Benjamin},
+  title   = {Forecasting at Scale},
+  journal = {The American Statistician},
+  volume  = {72},
+  number  = {1},
+  pages   = {37--45},
+  year    = {2018},
+  doi     = {10.1080/00031305.2017.1380080}
+}
+
+@inproceedings{chen2016xgboost,
+  author    = {Chen, Tianqi and Guestrin, Carlos},
+  title     = {{XGBoost}: A Scalable Tree Boosting System},
+  booktitle = {Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining},
+  pages     = {785--794},
+  year      = {2016},
+  doi       = {10.1145/2939672.2939785}
+}
+
+@article{elorza2026hybrid,
+  author  = {Elorza, Maider and Segura, Sara and Castellano, Eduardo},
+  title   = {Reducing product waste within the retail industry: a post-{COVID}-19 era study on enhancing demand
+             prediction with hybrid prediction models},
+  journal = {Applied Economics},
+  volume  = {58},
+  number  = {2},
+  pages   = {332--347},
+  year    = {2026},
+  doi     = {10.1080/00036846.2025.2452538}
+}
+
+@article{elorza2025perishable,
+  author  = {Elorza, Maider and Segura, Sara and Castellano, Eduardo},
+  title   = {Prediction of customer demand for perishable products in retail inventory management, using the
+             hybrid {Prophet-XGBoost} model during the post-{COVID}-19 period},
+  journal = {Applied Economics Letters},
+  volume  = {32},
+  number  = {17},
+  pages   = {2453--2459},
+  year    = {2025},
+  doi     = {10.1080/13504851.2024.2333995}
+}
+
+@article{mitra2022hybrid,
+  author  = {Mitra, Arnab and Jain, Arnav and Kishore, Avinash and Kumar, Pravin},
+  title   = {A Comparative Study of Demand Forecasting Models for a Multi-Channel Retail Company: A Novel Hybrid
+             Machine Learning Approach},
+  journal = {Operations Research Forum},
+  volume  = {3},
+  year    = {2022},
+  doi     = {10.1007/s43069-022-00166-4}
+}
+
+@article{koenker1978quantiles,
+  author  = {Koenker, Roger and Bassett, Gilbert},
+  title   = {Regression Quantiles},
+  journal = {Econometrica},
+  volume  = {46},
+  number  = {1},
+  pages   = {33--50},
+  year    = {1978},
+  doi     = {10.2307/1913643}
+}
+
+% ---------------------------------------------------------------- Demanda intermitente (clásicos)
+@article{croston1972,
+  author  = {Croston, J. D.},
+  title   = {Forecasting and Stock Control for Intermittent Demands},
+  journal = {Operational Research Quarterly},
+  volume  = {23},
+  number  = {3},
+  pages   = {289--303},
+  year    = {1972},
+  doi     = {10.1057/jors.1972.50}
+}
+
+@article{syntetos2005sba,
+  author  = {Syntetos, Aris A. and Boylan, John E.},
+  title   = {The accuracy of intermittent demand estimates},
+  journal = {International Journal of Forecasting},
+  volume  = {21},
+  number  = {2},
+  pages   = {303--314},
+  year    = {2005},
+  doi     = {10.1016/j.ijforecast.2004.10.001}
+}
+
+@article{teunter2011tsb,
+  author  = {Teunter, Ruud H. and Syntetos, Aris A. and Babai, M. Zied},
+  title   = {Intermittent demand: Linking forecasting to inventory obsolescence},
+  journal = {European Journal of Operational Research},
+  volume  = {214},
+  number  = {3},
+  pages   = {606--615},
+  year    = {2011},
+  doi     = {10.1016/j.ejor.2011.05.018}
+}
+
+@article{hyndman2002ets,
+  author  = {Hyndman, Rob J. and Koehler, Anne B. and Snyder, Ralph D. and Grose, Simone},
+  title   = {A state space framework for automatic forecasting using exponential smoothing methods},
+  journal = {International Journal of Forecasting},
+  volume  = {18},
+  number  = {3},
+  pages   = {439--454},
+  year    = {2002},
+  doi     = {10.1016/S0169-2070(01)00110-8}
+}
+
+@article{makridakis2022m5,
+  author  = {Makridakis, Spyros and Spiliotis, Evangelos and Assimakopoulos, Vassilios},
+  title   = {{M5} accuracy competition: Results, findings, and conclusions},
+  journal = {International Journal of Forecasting},
+  volume  = {38},
+  number  = {4},
+  pages   = {1346--1364},
+  year    = {2022},
+  doi     = {10.1016/j.ijforecast.2021.11.013}
+}
+
+% ---------------------------------------------------------------- Modelos preentrenados (fundacionales)
+@article{ansari2024chronos,
+  author  = {Ansari, Abdul Fatir and Stella, Lorenzo and Turkmen, Caner and Zhang, Xiyuan and Mercado, Pedro and
+             Shen, Huibin and Shchur, Oleksandr and Rangapuram, Syama Sundar and Pineda Arango, Sebastian and
+             Kapoor, Shubham and Zschiegner, Jasper and Maddix, Danielle C. and Wang, Hao and Mahoney, Michael W.
+             and Torkkola, Kari and Wilson, Andrew Gordon and Bohlke-Schneider, Michael and Wang, Yuyang},
+  title   = {Chronos: Learning the Language of Time Series},
+  journal = {Transactions on Machine Learning Research},
+  year    = {2024},
+  note    = {arXiv:2403.07815},
+  url     = {https://arxiv.org/abs/2403.07815}
+}
+
+@misc{ansari2025chronos2,
+  author       = {Ansari, Abdul Fatir and Shchur, Oleksandr and K{\"u}ken, Jaris and Auer, Andreas and Han, Boran
+                  and Mercado, Pedro and Rangapuram, Syama Sundar and Shen, Huibin and Stella, Lorenzo and Zhang,
+                  Xiyuan and Goswami, Mononito and Kapoor, Shubham and Maddix, Danielle C. and Guerron, Pablo and
+                  Hu, Tony and Yin, Junming and Erickson, Nick and Desai, Prateek Mutalik and Wang, Hao and
+                  Rangwala, Huzefa and Karypis, George and Wang, Yuyang and Bohlke-Schneider, Michael},
+  title        = {Chronos-2: From Univariate to Universal Forecasting},
+  year         = {2025},
+  eprint       = {2510.15821},
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2510.15821},
+  url          = {https://arxiv.org/abs/2510.15821}
+}
+
+@inproceedings{das2024timesfm,
+  author    = {Das, Abhimanyu and Kong, Weihao and Sen, Rajat and Zhou, Yichen},
+  title     = {A decoder-only foundation model for time-series forecasting},
+  booktitle = {Proceedings of the 41st International Conference on Machine Learning},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {235},
+  pages     = {10148--10167},
+  year      = {2024},
+  note      = {arXiv:2310.10688},
+  url       = {https://arxiv.org/abs/2310.10688}
+}
+
+@inproceedings{auer2025tirex,
+  author    = {Auer, Andreas and Podest, Patrick and Klotz, Daniel and B{\"o}ck, Sebastian and Klambauer, G{\"u}nter
+               and Hochreiter, Sepp},
+  title     = {{TiRex}: Zero-Shot Forecasting Across Long and Short Horizons with Enhanced In-Context Learning},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {38},
+  year      = {2025},
+  doi       = {10.52202/085713-1929}
+}
+
+@inproceedings{goswami2024moment,
+  author    = {Goswami, Mononito and Szafer, Konrad and Choudhry, Arjun and Cai, Yifu and Li, Shuo and
+               Dubrawski, Artur},
+  title     = {{MOMENT}: A Family of Open Time-series Foundation Models},
+  booktitle = {Proceedings of the 41st International Conference on Machine Learning},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {235},
+  pages     = {16115--16152},
+  year      = {2024},
+  note      = {arXiv:2402.03885},
+  url       = {https://arxiv.org/abs/2402.03885}
+}
+
+@misc{nvidia2026kumo,
+  author       = {{NVIDIA}},
+  title        = {Kumo Forecast (formerly {NV-Tesseract} Forecasting)},
+  year         = {2026},
+  howpublished = {Hugging Face model card, \url{https://huggingface.co/nvidia/Kumo-Forecast}. Code:
+                  \url{https://github.com/NVIDIA/Kumo-TS}, commit ad459475}
+}
+
+@misc{garza2022statsforecast,
+  author       = {Garza, Azul and Mergenthaler Canseco, Max and Challú, Cristian and Olivares, Kin G.},
+  title        = {{StatsForecast}: Lightning fast forecasting with statistical and econometric models},
+  year         = {2022},
+  howpublished = {PyCon Salt Lake City, Utah, US. \url{https://github.com/Nixtla/statsforecast}}
+}
+
+@misc{shchur2025fevbench,
+  author       = {Shchur, Oleksandr and Ansari, Abdul Fatir and Turkmen, Caner and Stella, Lorenzo and Erickson,
+                  Nick and Guerron, Pablo and Bohlke-Schneider, Michael and Wang, Yuyang},
+  title        = {fev-bench: A Realistic Benchmark for Time Series Forecasting},
+  year         = {2025},
+  eprint       = {2509.26468},
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2509.26468},
+  url          = {https://arxiv.org/abs/2509.26468}
+}
+
+% ---------------------------------------------------------------- Precisión frente a decisión (encaja con el hallazgo central)
+@misc{chin2026accuracy,
+  author       = {Chin, Joo Ern and Cheng, Shih-Fen and Gunawan, Aldy},
+  title        = {Accuracy Is Not Service: A Decision-Aware Benchmark for Intermittent-Demand Forecasting},
+  year         = {2026},
+  eprint       = {2609.13840},
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2609.13840},
+  url          = {https://arxiv.org/abs/2609.13840}
+}
+
+@misc{fukuhara2026bridging,
+  author       = {Fukuhara, So and Alabdallah, Abdallah and Gunasekara, Nuwan and Nowaczyk, S{\l}awomir},
+  title        = {Bridging Forecast Accuracy and Inventory {KPIs}: A Simulation-Based Software Framework},
+  year         = {2026},
+  eprint       = {2601.21844},
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2601.21844},
+  url          = {https://arxiv.org/abs/2601.21844}
+}
+
+
+@article{elmachtoub2022spo,
+  author  = {Elmachtoub, Adam N. and Grigas, Paul},
+  title   = {Smart ``Predict, then Optimize''},
+  journal = {Management Science},
+  volume  = {68},
+  number  = {1},
+  pages   = {9--26},
+  year    = {2022},
+  doi     = {10.1287/mnsc.2020.3922}
+}
+
+% ---------------------------------------------------------------- Gestión de inventario
+@article{huh2009lostsales,
+  author  = {Huh, Woonghee Tim and Janakiraman, Ganesh and Muckstadt, John A. and Rusmevichientong, Paat},
+  title   = {Asymptotic Optimality of Order-Up-To Policies in Lost Sales Inventory Systems},
+  journal = {Management Science},
+  volume  = {55},
+  number  = {3},
+  pages   = {404--420},
+  year    = {2009},
+  doi     = {10.1287/mnsc.1080.0945}
+}
+
+@article{huh2011censored,
+  author  = {Huh, Woonghee Tim and Levi, Retsef and Rusmevichientong, Paat and Orlin, James B.},
+  title   = {Adaptive Data-Driven Inventory Control with Censored Demand Based on {Kaplan-Meier} Estimator},
+  journal = {Operations Research},
+  volume  = {59},
+  number  = {4},
+  pages   = {929--941},
+  year    = {2011},
+  doi     = {10.1287/opre.1100.0906}
+}
+
+
+% ---------------------------------------------------------------- MLOps, deriva y explicabilidad
+@inproceedings{sculley2015debt,
+  author    = {Sculley, D. and Holt, Gary and Golovin, Daniel and Davydov, Eugene and Phillips, Todd and Ebner,
+               Dietmar and Chaudhary, Vinay and Young, Michael and Crespo, Jean-Fran{\c{c}}ois and Dennison, Dan},
+  title     = {Hidden Technical Debt in Machine Learning Systems},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {28},
+  pages     = {2503--2511},
+  year      = {2015},
+  url       = {https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html}
+}
+
+@article{gama2014drift,
+  author  = {Gama, Jo{\~a}o and {\v{Z}}liobait{\.e}, Indr{\.e} and Bifet, Albert and Pechenizkiy, Mykola and
+             Bouchachia, Abdelhamid},
+  title   = {A survey on concept drift adaptation},
+  journal = {ACM Computing Surveys},
+  volume  = {46},
+  number  = {4},
+  pages   = {44:1--44:37},
+  year    = {2014},
+  doi     = {10.1145/2523813}
+}
+
+
+@inproceedings{lundberg2017shap,
+  author    = {Lundberg, Scott M. and Lee, Su-In},
+  title     = {A Unified Approach to Interpreting Model Predictions},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {30},
+  year      = {2017}
+}
