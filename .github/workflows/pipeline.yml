@@ -1,12 +1,14 @@
 # CI/CD del CÓDIGO (no del modelo: el modelo lo reentrena y lo despliega Airflow).
-#   ci: en cada push y pull request, en las máquinas de GitHub.
-#   cd: solo al subir a main, en el Mac, a través de un runner self-hosted.
+#   ci: en cada push a main, en cada pull request y al lanzarlo a mano, en las máquinas de GitHub.
+#   cd: solo a mano (Actions → CI/CD → Run workflow, sobre main), en el Mac, a través de un runner
+#       self-hosted. Nunca en un push ni en un pull request: el runner no debe quedar expuesto.
 name: CI/CD
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   ci:
@@ -43,7 +45,7 @@ jobs:
 
   cd:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: self-hosted            # el runner instalado en el Mac
     env:
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
