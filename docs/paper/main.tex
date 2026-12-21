@@ -1,4 +1,4 @@
-\documentclass[10pt,a4paper]{article}
+\documentclass[11pt,a4paper]{article}
 
 \usepackage{fontspec}
 \usepackage[margin=2.5cm]{geometry}
@@ -20,7 +20,8 @@
 
 \title{Policy before model: a cost-based comparison of retrained gradient-boosted trees and time-series
 foundation models for weekly replenishment}
-\author{Mikel Añibarro Ortega}
+\author{Mikel Añibarro Ortega\\
+  {\small ORCID: \href{https://orcid.org/0000-0002-2835-5079}{0000-0002-2835-5079}}}
 \date{}
 
 \begin{document}
@@ -82,7 +83,7 @@ The contributions are:
   and those added later declared as such;
   \item a decomposition of the cost of the hybrid into the effects of the percentile, the information lag and
   retraining, measured over 10 paired seeds;
-  \item evidence that a 12-week validation period chooses the direction of the percentile change but
+  \item an observation that a 12-week validation period chooses the direction of the percentile change but
   underestimates its size and does not reproduce the ranking of the models;
   \item a measurement of the effect of the training platform on the cost of the hybrid;
   \item the code, the cached forecasts and the comparison table, public.
@@ -410,8 +411,9 @@ is worth €6,047.
   \centering
   \includegraphics[width=0.78\textwidth]{b_politica_frente_a_modelo.pdf}
   \caption{Cost over the 17 batches with the single-period critical ratio ($p = 0.833$) and with the
-  percentile chosen on the 2022 validation, per model. For the rule, four and three weeks of cover. Hybrid
-  values are means over 10 seeds.}
+  percentile chosen on the 2022 validation, per model (hollow and filled markers). For the VN2 benchmark rule
+  (top row), the published four weeks of cover and the three weeks chosen on validation. Hybrid values are
+  means over 10 seeds.}
   \label{fig:policy}
 \end{figure}
 

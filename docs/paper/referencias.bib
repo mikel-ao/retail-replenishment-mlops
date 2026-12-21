@@ -1,17 +1,13 @@
 % Bibliografía del proyecto VN2 · retail-replenishment-mlops
 % Verificada en diciembre de 2026 contra las páginas de las revistas, arXiv o repositorios.
-% Entradas marcadas con "note = {Por verificar...}": datos de memoria, comprobar antes de publicar.
 
 % ---------------------------------------------------------------- Datos y estado del arte de VN2
 @misc{vn2dataset,
   author       = {Vandeput, Nicolas},
   title        = {{VN2} Inventory Planning Challenge},
-  version      = {v1.0.1},
-  year         = {2025},
-  publisher    = {SupChains},
-  howpublished = {Zenodo},
-  doi          = {10.5281/zenodo.23265416},
-  note         = {Licencia CC BY 4.0}
+  year         = {2026},
+  howpublished = {Version v1.0.1. SupChains, Zenodo. doi:
+                  \href{https://doi.org/10.5281/zenodo.23265416}{10.5281/zenodo.23265416}}
 }
 
 @misc{szablowski2026vn2,
@@ -21,7 +17,9 @@
   year         = {2026},
   eprint       = {2601.18919},
   archiveprefix= {arXiv},
-  primaryclass = {cs.LG}
+  primaryclass = {cs.LG},
+  howpublished = {arXiv:2601.18919},
+  url          = {https://arxiv.org/abs/2601.18919}
 }
 
 % ---------------------------------------------------------------- Modelo híbrido Prophet + XGBoost
@@ -86,7 +84,8 @@
   volume  = {46},
   number  = {1},
   pages   = {33--50},
-  year    = {1978}
+  year    = {1978},
+  doi     = {10.2307/1913643}
 }
 
 % ---------------------------------------------------------------- Demanda intermitente (clásicos)
@@ -97,7 +96,8 @@
   volume  = {23},
   number  = {3},
   pages   = {289--303},
-  year    = {1972}
+  year    = {1972},
+  doi     = {10.1057/jors.1972.50}
 }
 
 @article{syntetos2005sba,
@@ -129,7 +129,8 @@
   volume  = {18},
   number  = {3},
   pages   = {439--454},
-  year    = {2002}
+  year    = {2002},
+  doi     = {10.1016/S0169-2070(01)00110-8}
 }
 
 @article{makridakis2022m5,
@@ -139,7 +140,8 @@
   volume  = {38},
   number  = {4},
   pages   = {1346--1364},
-  year    = {2022}
+  year    = {2022},
+  doi     = {10.1016/j.ijforecast.2021.11.013}
 }
 
 % ---------------------------------------------------------------- Modelos preentrenados (fundacionales)
@@ -150,7 +152,9 @@
              and Torkkola, Kari and Wilson, Andrew Gordon and Bohlke-Schneider, Michael and Wang, Yuyang},
   title   = {Chronos: Learning the Language of Time Series},
   journal = {Transactions on Machine Learning Research},
-  year    = {2024}
+  year    = {2024},
+  note    = {arXiv:2403.07815},
+  url     = {https://arxiv.org/abs/2403.07815}
 }
 
 @misc{ansari2025chronos2,
@@ -162,7 +166,9 @@
   title        = {Chronos-2: From Univariate to Universal Forecasting},
   year         = {2025},
   eprint       = {2510.15821},
-  archiveprefix= {arXiv}
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2510.15821},
+  url          = {https://arxiv.org/abs/2510.15821}
 }
 
 @inproceedings{das2024timesfm,
@@ -172,7 +178,9 @@
   series    = {Proceedings of Machine Learning Research},
   volume    = {235},
   pages     = {10148--10167},
-  year      = {2024}
+  year      = {2024},
+  note      = {arXiv:2310.10688},
+  url       = {https://arxiv.org/abs/2310.10688}
 }
 
 @inproceedings{auer2025tirex,
@@ -193,15 +201,17 @@
   series    = {Proceedings of Machine Learning Research},
   volume    = {235},
   pages     = {16115--16152},
-  year      = {2024}
+  year      = {2024},
+  note      = {arXiv:2402.03885},
+  url       = {https://arxiv.org/abs/2402.03885}
 }
 
 @misc{nvidia2026kumo,
   author       = {{NVIDIA}},
   title        = {Kumo Forecast (formerly {NV-Tesseract} Forecasting)},
   year         = {2026},
-  howpublished = {Hugging Face model card, \url{https://huggingface.co/nvidia/Kumo-Forecast}; code: NVIDIA/Kumo-TS, commit ad459475},
-  note         = {Licencia Apache 2.0; base MOMENT-1-large congelada con cabeza de previsión entrenable}
+  howpublished = {Hugging Face model card, \url{https://huggingface.co/nvidia/Kumo-Forecast}. Code:
+                  \url{https://github.com/NVIDIA/Kumo-TS}, commit ad459475}
 }
 
 @misc{garza2022statsforecast,
@@ -217,7 +227,9 @@
   title        = {fev-bench: A Realistic Benchmark for Time Series Forecasting},
   year         = {2025},
   eprint       = {2509.26468},
-  archiveprefix= {arXiv}
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2509.26468},
+  url          = {https://arxiv.org/abs/2509.26468}
 }
 
 % ---------------------------------------------------------------- Precisión frente a decisión (encaja con el hallazgo central)
@@ -226,7 +238,9 @@
   title        = {Accuracy Is Not Service: A Decision-Aware Benchmark for Intermittent-Demand Forecasting},
   year         = {2026},
   eprint       = {2609.13840},
-  archiveprefix= {arXiv}
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2609.13840},
+  url          = {https://arxiv.org/abs/2609.13840}
 }
 
 @misc{fukuhara2026bridging,
@@ -234,17 +248,11 @@
   title        = {Bridging Forecast Accuracy and Inventory {KPIs}: A Simulation-Based Software Framework},
   year         = {2026},
   eprint       = {2601.21844},
-  archiveprefix= {arXiv}
+  archiveprefix= {arXiv},
+  howpublished = {arXiv:2601.21844},
+  url          = {https://arxiv.org/abs/2601.21844}
 }
 
-@inproceedings{wang2026stability,
-  author    = {Wang, Jiekai and Meng, Jiamei and Jiang, Ziwei and Gilbert, Adam},
-  title     = {When Forecast Stability Changes Decisions: Evaluating Time-Series Foundation Models under
-               Intermittent Demand},
-  booktitle = {Advances in Neural Information Processing Systems},
-  year      = {2026},
-  note      = {Por verificar: volumen y páginas cuando se publiquen las actas}
-}
 
 @article{elmachtoub2022spo,
   author  = {Elmachtoub, Adam N. and Grigas, Paul},
@@ -280,14 +288,6 @@
   doi     = {10.1287/opre.1100.0906}
 }
 
-@book{silver2017inventory,
-  author    = {Silver, Edward A. and Pyke, David F. and Thomas, Douglas J.},
-  title     = {Inventory and Production Management in Supply Chains},
-  edition   = {4},
-  publisher = {CRC Press},
-  year      = {2017},
-  note      = {Por verificar: edición y año. Referencia de manual para el problema del vendedor de periódicos}
-}
 
 % ---------------------------------------------------------------- MLOps, deriva y explicabilidad
 @inproceedings{sculley2015debt,
@@ -297,7 +297,8 @@
   booktitle = {Advances in Neural Information Processing Systems},
   volume    = {28},
   pages     = {2503--2511},
-  year      = {2015}
+  year      = {2015},
+  url       = {https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html}
 }
 
 @article{gama2014drift,
@@ -312,18 +313,6 @@
   doi     = {10.1145/2523813}
 }
 
-@article{zaharia2018mlflow,
-  author  = {Zaharia, Matei and Chen, Andrew and Davidson, Aaron and Ghodsi, Ali and Hong, Sue Ann and
-             Konwinski, Andy and Murching, Siddharth and Nykodym, Tomas and Ogilvie, Paul and Parkhe, Mani and
-             Xie, Fen and Zumar, Corey},
-  title   = {Accelerating the Machine Learning Lifecycle with {MLflow}},
-  journal = {IEEE Data Engineering Bulletin},
-  volume  = {41},
-  number  = {4},
-  pages   = {39--45},
-  year    = {2018},
-  note    = {Por verificar: lista de autores y páginas}
-}
 
 @inproceedings{lundberg2017shap,
   author    = {Lundberg, Scott M. and Lee, Su-In},
