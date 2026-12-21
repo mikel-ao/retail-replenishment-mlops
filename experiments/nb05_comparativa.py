@@ -963,7 +963,189 @@ pd.DataFrame(diag3).T.round(1)
 # reentrenada al empezar cada lote, como el sistema). Mismo protocolo: contexto hasta *t-1*, roturas con
 # máscara (no como ceros), y percentil por residuos y validación como los clásicos, porque Kumo solo da
 # previsiones puntuales. Se ejecuta en un PC con GPU (RTX 5060): `experiments/zoo/kumo.py`,
-# `experiments/kumo_runs.py` y `experiments/kumo_instalacion.md`. **Pendiente de ejecutar.**
+# `experiments/kumo_runs.py` y `experiments/kumo_instalacion.md`. Las previsiones están en
+# `experiments/cache/phase4/`; aquí solo se aplican las decisiones de validación y se evalúan los lotes.
+#
+# Ventanas sin ningún parche de 8 semanas completo: regla a priori `--incluir-sin-parche` (ventana a
+# ventana; todas dieron previsión finita, así que ninguna se excluyó ni pasó al respaldo).
+#
+# **Entorno** (desde los `kumo_<paso>_entorno.json`, iguales en los cinco pasos salvo la fecha):
+
+# %%
+import json  # noqa: E402
+
+P4 = ROOT / "experiments" / "cache" / "phase4"
+envs = {p: json.loads((P4 / f"kumo_{p}_entorno.json").read_text())
+        for p in ("prueba", "parches", "comprobar", "congelado", "sistema")}
+keys = ["kumo_commit", "kumo_cambios_sin_confirmar", "repo_commit", "python", "torch", "cuda", "cudnn",
+        "driver", "gpu", "capacidad"]
+assert all({k: e[k] for k in keys} == {k: envs["sistema"][k] for k in keys} for e in envs.values())
+pd.Series({k: envs["sistema"][k] for k in keys}, dtype=object).to_frame("entorno de Kumo")
+
+# %% [markdown]
+# ### 13.1 Comprobaciones antes del análisis
+#
+# - **Respaldo del benchmark.** Las filas con `fuente = benchmark` tienen que llevar exactamente la
+#   previsión del benchmark (`benchmark_fair.forecasts`), sin truncar. En `kumo.py` (la línea que copia
+#   el respaldo en `forecast_table`) pandas avisa al asignar valores float64 en columnas float32: el aviso
+#   es por el tipo, no trunca a enteros (pandas pasa la columna a float64 si hace falta).
+# - **Pérdidas de entrenamiento** de cada cabeza (MSE enmascarado por época, 3 épocas).
+
+# %%
+from experiments.zoo.benchmark_fair import forecasts as bench_forecasts  # noqa: E402
+
+kumo_fc = {v: pd.read_parquet(P4 / f"kumo_{v}.parquet") for v in ("congelado", "sistema")}
+fb_check = {}
+for v, fc in kumo_fc.items():
+    b = fc[fc["fuente"] == "benchmark"]
+    ref = bench_forecasts(fe1, sorted(b["week"].unique()))
+    m = b.merge(ref, on=["Store", "Product", "week"], how="left", suffixes=("", "_bench"))
+    assert m["f1_bench"].notna().all()
+    diff = np.abs(m[["f1", "f2", "f3"]].to_numpy(float) - m[["f1_bench", "f2_bench", "f3_bench"]].to_numpy(float))
+    fb_check[v] = {"filas con respaldo": len(b), "de 2022": int((b["week"] < C.STREAM_START).sum()),
+                   "de los lotes": int((b["week"] >= C.STREAM_START).sum()), "máx. |Δ| frente al benchmark": diff.max(),
+                   "previsión del benchmark en esas filas": sorted(set(np.unique(m[["f1_bench", "f2_bench", "f3_bench"]])))}
+    assert diff.max() == 0
+display(pd.DataFrame(fb_check).T)  # noqa: F821
+resp = pd.concat([pd.read_csv(P4 / f"kumo_{v}_respaldo.csv") for v in ("congelado", "sistema")])
+display(resp[resp["con el benchmark como respaldo"] > 0])  # noqa: F821
+trn = pd.concat([pd.read_csv(P4 / f"kumo_{v}_entrenamientos.csv") for v in ("congelado", "sistema")], ignore_index=True)
+mse = pd.DataFrame(trn["train_mse"].map(json.loads).tolist(), columns=["época 1", "época 2", "época 3"])
+mse.index = trn["variant"] + " · " + trn["head"]
+mse["caída época 2→3"] = 1 - mse["época 3"] / mse["época 2"]
+mse["pasos (OneCycleLR)"] = (3 * ((trn["n"] + 255) // 256)).to_numpy()
+assert (mse["época 1"] > mse["época 2"]).all() and (mse["época 2"] > mse["época 3"]).all()
+mse.round(3)
+
+# %% [markdown]
+# - **Respaldo**: 72 filas en cada variante, **70 de 2022 y 2 de los lotes** (lote 1), todas sin ningún
+#   dato en el contexto (la primera semana de venta de la serie, máscara entera a 0). Llevan exactamente la
+#   previsión del benchmark (diferencia máxima 0), que en esas filas es 0: es la misma situación sin datos
+#   que en los demás modelos, que tampoco tienen historia de la que prever. Ninguna fila pasó al respaldo
+#   por previsión no finita.
+# - **Tasa de aprendizaje**: el aviso de `sched.step()` (en `KumoHead.fit`) es el de PyTorch cuando el
+#   planificador avanza antes que el optimizador: con precisión mixta, `GradScaler` se salta el primer
+#   paso (o los primeros) si el gradiente escalado desborda. El planificador avanza una vez por lote de
+#   entrenamiento pase lo que pase, así que **la tasa no se desplaza**: cada lote usa la tasa que le
+#   corresponde en el OneCycleLR; solo se pierde la actualización de los pasos saltados, al principio,
+#   con la tasa más baja (máx/25), de 216-927 pasos por entrenamiento. No se ha cambiado el código.
+# - **Pérdidas**: bajan en las tres épocas en los 20 entrenamientos (18 cabezas distintas: la de
+#   validación y la del lote 1 se entrenan en las dos variantes), con una caída del 5-8 % de la época 2
+#   a la 3: no se han estabilizado del todo. Las 3 épocas se fijaron antes de ejecutar
+#   (`KumoConfig.epochs`) y no se ajustan a la vista de los resultados.
+# - **Determinismo**: Kumo es determinista (semilla fija, `torch.use_deterministic_algorithms`), así que
+#   no hay semillas que promediar: una ejecución por variante. Las dos variantes entrenan la misma cabeza
+#   de validación y la misma cabeza del lote 1 con pérdidas idénticas; las previsiones de 2022 coinciden
+#   exactamente y las del lote 1 hasta 2·10⁻⁵ unidades (el tamaño del lote de inferencia en la GPU cambia
+#   entre variantes).
+
+# %% [markdown]
+# ### 13.2 Percentil elegido en la validación de 2022
+#
+# El mismo protocolo que los clásicos y los preentrenados (`phase1.classical_decisions`, con la regla de
+# ampliación de la rejilla): método de agregación por calibración y percentil por coste de validación,
+# sin mirar los 17 lotes. Las dos variantes comparten la cabeza de validación (entrenada antes del
+# 28-03-2022), así que la decisión es la misma.
+
+# %%
+kumo_a = {v: K.attach(fc, fe1) for v, fc in kumo_fc.items()}
+kumo_dec = {v: F.classical_decisions(a, df, fe1, extend=True) for v, a in kumo_a.items()}
+display(pd.DataFrame({f"kumo {v}": {**{f"cobertura ({m})": round(c, 3) for m, c in d["calibration"].items()},  # noqa: F821
+                                    "método": d["method"], "percentil": d["p_star"]}
+                      for v, d in kumo_dec.items()}).T)
+pd.DataFrame({f"kumo {v}": d["validation"]["cost"] for v, d in kumo_dec.items()}).round(0)
+
+# %% [markdown]
+# ### 13.3 Resultados en los 17 lotes
+
+# %%
+kumo_res = pd.concat([F.classical_stream(f"kumo {v}", kumo_a[v], kumo_dec[v], df, fe1) for v in kumo_a],
+                     ignore_index=True)
+bench_cal = bench_fair[bench_fair["model"].str.contains("semanas")].set_index("batch")["cost"]
+best_h = hy3[hy3["model"] == "sistema (retardo 3) (p validación)"].groupby("batch")["cost"].mean()
+by_batch = pd.DataFrame({"benchmark 3 semanas": bench_cal, "mejor híbrido (r3, p 0,65, media)": best_h})
+for v in kumo_a:
+    k = kumo_res[kumo_res["model"] == f"kumo {v} (p validación)"].set_index("batch")["cost"]
+    by_batch[f"kumo {v}"] = k
+    by_batch[f"kumo {v} − benchmark"] = k - bench_cal
+for lo, hi, lab in ((1, 13, "lotes 1-13 (2023)"), (14, 17, "lotes 14-17 (ene-abr 2024)"), (1, 17, "lotes 1-17")):
+    by_batch.loc[lab] = by_batch.loc[lo:hi].sum()
+by_batch.round(1)
+
+# %%
+kumo_sum = {}
+for v in kumo_a:
+    r = kumo_res[kumo_res["model"] == f"kumo {v} (p validación)"]
+    row = {"percentil": kumo_dec[v]["p_star"], "WAPE": r["wape"].mean()}
+    for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lotes 14-17")):
+        c = r[r["batch"].between(lo, hi)]["cost"].sum()
+        row[f"coste {lab}"] = c
+        row[f"frente al benchmark 3 semanas ({lab})"] = c - bench3[lab]
+        row[f"frente al mejor híbrido ({lab})"] = c - best_h.loc[lo:hi].sum()
+    row["lotes por debajo del benchmark"] = f"{int((r.set_index('batch')['cost'] < bench_cal).sum())}/17"
+    kumo_sum[f"kumo {v}"] = row
+pd.DataFrame(kumo_sum).round(3)
+
+# %% [markdown]
+# ### 13.4 Tabla comparativa con todos los modelos
+#
+# El formato de la sección 8 (`table`), con todos los modelos de las fases 1-4: clásicos, híbrido de
+# retardo 1 y 3, benchmark con las mismas oportunidades, preentrenados, híbrido con pico y Kumo, con
+# 0,833 y con el percentil de validación de cada uno. Las filas con semillas son la media de 10 (con su
+# desviación); las deterministas (clásicos, benchmarks, preentrenados y Kumo), una ejecución. Se añade la
+# diferencia frente al benchmark de 3 semanas.
+
+# %%
+def table_all(lo=1, hi=17):
+    agg = dict(coste=("cost", "sum"), almacenaje=("holding", "sum"), roturas=("shortage", "sum"),
+               cobertura=("coverage", "mean"), S_y3=("s_over_y3", "mean"), wape=("wape", "mean"))
+    det = pd.concat([cl_res, bench_fair, pt_res, kumo_res], ignore_index=True)
+    det = det[det["batch"].between(lo, hi)]
+    t = det.groupby("model", sort=False).agg(**agg)
+    t["± (semillas)"] = np.nan
+    seeded = pd.concat([hy_res, hy3, fase3[fase3["model"].str.contains("pico")]], ignore_index=True)
+    rh = seeded[seeded["batch"].between(lo, hi)]
+    g = rh.groupby(["model", "seed"]).agg(**agg)
+    h = g.groupby("model").mean()
+    h["± (semillas)"] = g.groupby("model")["coste"].std()
+    ref = pd.concat([res_pub, res_b3])
+    ref = ref[ref["batch"].between(lo, hi)].groupby("model").agg(**agg)
+    ref.index = [f"{m} (publicado)" if m in ("sistema", "congelado") else m for m in ref.index]
+    out = pd.concat([h, t, ref]).sort_values("coste")
+    out["frente al benchmark"] = out["coste"] - ref.loc["benchmark", "coste"]
+    out["frente al benchmark 3 semanas"] = out["coste"] - bench_cal.loc[lo:hi].sum()
+    return out
+
+
+print("Lotes 1-17")
+display(table_all().round(3))  # noqa: F821
+
+# %%
+print("Lotes 14-17 (enero-abril de 2024)")
+display(table_all(14, 17).round(3))  # noqa: F821
+print("Lotes 1-13")
+display(table_all(1, 13).round(3))  # noqa: F821
+
+# %% [markdown]
+# **Lectura de la fase 4**
+#
+# - **Decisión de validación**: método (b) (cobertura 0,757 con 0,833) y percentil **0,75** en las dos
+#   variantes (la misma cabeza de validación).
+# - **Coste en los 17 lotes**: Kumo congelado **65.617,6 €** (WAPE 0,624) y Kumo sistema **67.211,6 €**
+#   (WAPE 0,610). Frente al benchmark de 3 semanas (51.823 €): **+13.794,6 €** (+26,6 %) y **+15.388,6 €**
+#   (+29,7 %); frente al mejor híbrido (retardo 3, p 0,65, 52.227 € de media): +13.390 € y +14.984 €.
+#   Solo bajan del benchmark en 1 de los 17 lotes (el 5).
+# - **Por periodos**: en 2023 (lotes 1-13), +8.739,8 € (congelado) y +8.338,8 € (sistema) frente al
+#   benchmark; en enero-abril de 2024 (lotes 14-17), +5.054,8 € y +7.049,8 €.
+# - **Por qué**: sobra stock. Con 0,75 el nivel objetivo es ~1,6 veces la demanda real de 3 semanas y cubre
+#   el 81-82 % de las filas (el híbrido con 0,65: 1,13 y 68 %); el almacenaje es más del doble que el del
+#   benchmark de 3 semanas. La previsión media tampoco es buena: WAPE 0,61-0,62, peor que el híbrido y los
+#   preentrenados (0,544-0,56) y al nivel de los clásicos.
+# - **Reentrenar la cabeza no ayuda**: el sistema cuesta 1.594 € más que el congelado (−401 € en 2023 y
+#   +1.995 € en enero-abril). Es una sola ejecución por variante (determinista), sin una medida de ruido
+#   como la de las semillas del híbrido.
+# - **Posición**: con su percentil de validación, Kumo queda por detrás del benchmark, de todos los
+#   híbridos, de los preentrenados zero-shot y de Croston SBA y TSB; solo ETS cuesta más.
 
 # %%
 res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
