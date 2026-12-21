@@ -106,8 +106,11 @@ Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full 
 | TimesFM 2.5 | foundation, zero-shot | 0.75 | 61,251 | 48,066 | 13,185 | 0.546 |
 | TiRex | foundation, zero-shot | 0.70 | 61,271 | 47,217 | 14,054 | 0.548 |
 | Croston SBA | classical | 0.70 | 62,648 | 47,638 | 15,009 | 0.600 |
+| Seasonal naive | classical | 0.60 | 63,775 | 49,542 | 14,233 | 0.742 |
+| TSB | classical | 0.70 | 64,008 | 48,319 | 15,689 | 0.610 |
 | Kumo, fixed head | foundation, trained head | 0.75 | 65,618 | 50,379 | 15,239 | 0.624 |
 | Kumo, head retrained per batch | foundation, trained head | 0.75 | 67,212 | 49,978 | 17,234 | 0.610 |
+| AutoETS | classical | 0.70 | 72,279 | 52,857 | 19,422 | 0.610 |
 
 ![Cost with the percentile chosen on 2022 validation](docs/img/comparativa/a_coste_por_modelo.png)
 
