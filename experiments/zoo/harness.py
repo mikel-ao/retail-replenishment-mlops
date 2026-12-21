@@ -97,8 +97,9 @@ def summary(res: pd.DataFrame) -> pd.DataFrame:
 
 
 def published_costs() -> pd.DataFrame:
-    """Costes publicados por lote y política (docs/export/batch_costs.csv), para la reproducción."""
-    p = pd.read_csv(C.ROOT / "docs" / "export" / "batch_costs.csv")
+    """Costes publicados por lote y política (protocol.PUBLISHED_DIR/batch_costs.csv), para la reproducción."""
+    from .protocol import PUBLISHED_DIR
+    p = pd.read_csv(PUBLISHED_DIR / "batch_costs.csv")
     return p.pivot_table(index="batch", columns="policy", values="cost")
 
 

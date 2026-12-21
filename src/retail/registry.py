@@ -12,7 +12,12 @@ import mlflow
 import numpy as np
 import pandas as pd
 
-from .config import HIERARCHY
+from .config import CRITICAL_RATIO, HIERARCHY
+
+# Las versiones registradas antes de guardar quantile_alpha (v1-v10, las publicadas) se entrenaron todas
+# con el ratio crítico.
+LEGACY_QUANTILE_ALPHA = CRITICAL_RATIO
+KINDS = ("mean", "q_target")
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "vn2-demand")
 EXPERIMENT = os.environ.get("MLFLOW_EXPERIMENT", "vn2-demand")
@@ -42,18 +47,23 @@ class HybridDemandModel(mlflow.pyfunc.PythonModel):
         meta = json.loads(Path(context.artifacts["meta"]).read_text())
         self.features = meta["features"]
         self.categories = meta["categories"]
+        self.quantile_alpha = meta.get("quantile_alpha", LEGACY_QUANTILE_ALPHA) if self.q_model else None
 
     def predict(self, context, model_input: pd.DataFrame, params=None) -> np.ndarray:
         """kind="mean": demanda media de la semana (por defecto).
-        kind="q83": percentil 0,83 de la demanda acumulada de esa semana y las 2 siguientes (para pedir)."""
+        kind="q_target": nivel objetivo, el percentil `quantile_alpha` de la demanda acumulada de esa semana
+        y las 2 siguientes (para pedir). Cualquier otro valor es un error: así un nombre antiguo («q83»)
+        no devuelve la media sin avisar."""
+        kind = (params or {}).get("kind", "mean")
+        if kind not in KINDS:
+            raise ValueError(f"kind={kind!r} no existe: usa uno de {KINDS}")
         from retail.hybrid import add_prophet_features
         df = model_input.copy()
         df["week"] = pd.to_datetime(df["week"])
         for c, cats in self.categories.items():
             df[c] = pd.Categorical(df[c], categories=cats)
         fx = add_prophet_features(df, self.comp)
-        kind = (params or {}).get("kind", "mean")
-        model = self.q_model if kind == "q83" else self.model
+        model = self.q_model if kind == "q_target" else self.model
         if model is None:
             raise ValueError("Este modelo no tiene modelo cuantílico")
         return np.clip(model.predict(fx[self.features]), 0, None)
@@ -62,8 +72,10 @@ class HybridDemandModel(mlflow.pyfunc.PythonModel):
 def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Timestamp, q_model=None,
                metrics: dict | None = None, params: dict | None = None, tags: dict | None = None,
                aliases: tuple[str, ...] = (), version_tags: dict | None = None) -> str:
-    """Registra el modelo en MLflow, le pone los alias indicados y devuelve su versión."""
+    """Registra el modelo en MLflow, le pone los alias indicados y devuelve su versión. Con `q_model`, su
+    percentil (quantile_alpha) se guarda como parámetro del run y en meta.json."""
     mlflow.set_experiment(EXPERIMENT)
+    alpha = None if q_model is None else float(q_model.get_params()["quantile_alpha"])
     categories = {c: train[c].cat.categories.tolist() for c in HIERARCHY if c in train}
     example = train[["week", *HIERARCHY, *[f for f in model.features_ if f not in HIERARCHY
                                            and not f.startswith("p_")]]].tail(5)
@@ -75,9 +87,12 @@ def log_hybrid(model, comp: pd.DataFrame, train: pd.DataFrame, *, cutoff: pd.Tim
             q_model.save_model(tmp / "xgb_q.json")
             files.append(("xgb_q", "xgb_q.json"))
         comp.to_csv(tmp / "prophet_components.csv", index=False)
-        (tmp / "meta.json").write_text(json.dumps({"features": model.features_, "categories": categories,
-                                                   "cutoff": str(cutoff.date())}, default=int))
-        mlflow.log_params({"cutoff": str(cutoff.date()), "n_train_rows": len(train), **(params or {})})
+        meta = {"features": model.features_, "categories": categories, "cutoff": str(cutoff.date())}
+        if alpha is not None:
+            meta["quantile_alpha"] = alpha
+        (tmp / "meta.json").write_text(json.dumps(meta, default=int))
+        mlflow.log_params({"cutoff": str(cutoff.date()), "n_train_rows": len(train), **(params or {}),
+                           **({"quantile_alpha": alpha} if alpha is not None else {})})
         mlflow.log_metrics(metrics or {})
         mlflow.set_tags(tags or {})
         info = mlflow.pyfunc.log_model(

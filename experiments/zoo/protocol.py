@@ -19,6 +19,9 @@ from retail import config as C
 CONTEXT_LAG = 1                  # regla de VN2: al pedir antes de la semana t se conocen las ventas hasta t-1
 PUBLISHED_LAG = C.MIN_LAG        # el híbrido publicado: variables hasta t-3 (referencia)
 QUANTILE = C.CRITICAL_RATIO      # 1 / (1 + 0,2) ≈ 0,833
+# Resultados publicados (v1-v10, percentil 0,833), archivados antes de cambiar el percentil de producción:
+# la reproducción al céntimo y las promociones publicadas se leen de aquí, no de docs/export/
+PUBLISHED_DIR = C.ROOT / "docs" / "export" / "v1_p0833"
 
 
 def horizons(lag: int = CONTEXT_LAG) -> tuple[int, ...]:

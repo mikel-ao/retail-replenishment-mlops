@@ -44,16 +44,17 @@ def xgb_backtest_fn(params: dict | None = None, features: list[str] | None = Non
     return f
 
 
-def quantile_params() -> dict:
-    """XGBoost cuantílico (pérdida pinball) en el ratio crítico: 1 / (1 + 0,2) ≈ 0,83."""
-    from .config import CRITICAL_RATIO
+def quantile_params(alpha: float) -> dict:
+    """XGBoost cuantílico (pérdida pinball) en el percentil `alpha`. En producción, config.QUANTILE_ALPHA;
+    config.CRITICAL_RATIO (≈ 0,833) para repetir las versiones publicadas."""
     p = {k: v for k, v in XGB_PARAMS.items() if k != "tweedie_variance_power"}
-    return {**p, "objective": "reg:quantileerror", "quantile_alpha": CRITICAL_RATIO}
+    return {**p, "objective": "reg:quantileerror", "quantile_alpha": alpha}
 
 
-def fit_quantile(fx: pd.DataFrame, cutoff: pd.Timestamp, features: list[str] | None = None):
-    """Percentil 0,83 de la demanda de las 3 semanas siguientes. Solo filas cuyo objetivo completo
-    (t, t+1, t+2) es anterior a `cutoff`: si no, el modelo vería ventas del futuro."""
+def fit_quantile(fx: pd.DataFrame, cutoff: pd.Timestamp, features: list[str] | None = None, *, alpha: float):
+    """Percentil `alpha` de la demanda de las 3 semanas siguientes (el nivel objetivo). Solo filas cuyo
+    objetivo completo (t, t+1, t+2) es anterior a `cutoff`: si no, el modelo vería ventas del futuro.
+    El percentil queda en el modelo (`get_params()["quantile_alpha"]`) y registry.log_hybrid lo registra."""
     from .config import HORIZON
     train = fx[fx["week"] <= cutoff - pd.Timedelta(weeks=HORIZON)]
-    return fit_xgb(train, quantile_params(), features, target="y3")
+    return fit_xgb(train, quantile_params(alpha), features, target="y3")

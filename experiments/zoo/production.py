@@ -51,7 +51,7 @@ def train(df, fe, train_before: pd.Timestamp, lag: int, seed, quantile: bool = T
     q_model = None
     if quantile:
         train_q = fx[fx["week"] <= train_before - pd.Timedelta(weeks=C.HORIZON)]
-        q_model = models.fit_xgb(train_q, {**models.quantile_params(), **_xgb_params(seed)},
+        q_model = models.fit_xgb(train_q, {**models.quantile_params(C.CRITICAL_RATIO), **_xgb_params(seed)},
                                  model.features_, target="y3")
     return model, q_model, comp, fx
 

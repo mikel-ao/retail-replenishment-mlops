@@ -77,6 +77,11 @@ def _rows(week: pd.Timestamp, store: int | None = None, product: int | None = No
     return r
 
 
+def _quantile_alpha() -> float:
+    """Percentil del nivel objetivo del modelo cargado (de su meta.json; ver registry.LEGACY_QUANTILE_ALPHA)."""
+    return round(float(_model()[0].unwrap_python_model().quantile_alpha), 3)
+
+
 def _predict(rows: pd.DataFrame, kind: str) -> np.ndarray:
     model, _ = _model()
     return model.predict(model_input(rows, model.unwrap_python_model().features), params={"kind": kind})
@@ -176,17 +181,18 @@ class OrderResponse(BaseModel):
     week: date
     model_version: str
     demand_3w_mean: float = Field(description="Demanda media prevista para esta semana y las 2 siguientes")
-    target_level: float = Field(description="Percentil 0,83 de la demanda de las 3 semanas (nivel objetivo)")
+    target_level: float = Field(description="Nivel objetivo: percentil quantile_alpha de la demanda de esta "
+                                            "semana y las 2 siguientes")
     inventory_position: float
     order: int = Field(description="Unidades a pedir: llegan al empezar la semana week + 2")
-    critical_ratio: float
+    quantile_alpha: float = Field(description="Percentil del nivel objetivo con el que se entrenó el modelo")
 
 
 @app.post("/order", response_model=OrderResponse)
 def order(req: OrderRequest) -> OrderResponse:
     k = pd.Timestamp(req.week)
     rows = _rows(k, req.store, req.product)
-    target = float(_predict(rows, "q83")[0])
+    target = float(_predict(rows, "q_target")[0])
     weeks = [w for w in pd.date_range(k, periods=3, freq="7D") if w <= _features()["week"].max()]
     mean3 = float(sum(_predict(_rows(w, req.store, req.product), "mean")[0] for w in weeks))
     position = req.on_hand + req.in_transit_1 + req.in_transit_2
@@ -194,7 +200,7 @@ def order(req: OrderRequest) -> OrderResponse:
     _log("order", rows, [mean3], [target], [qty])
     return OrderResponse(store=req.store, product=req.product, week=req.week, model_version=_model()[1],
                          demand_3w_mean=round(mean3, 2), target_level=round(target, 2),
-                         inventory_position=position, order=qty, critical_ratio=round(C.CRITICAL_RATIO, 3))
+                         inventory_position=position, order=qty, quantile_alpha=_quantile_alpha())
 
 
 @app.get("/orders")
@@ -202,7 +208,7 @@ def orders(week: date) -> dict:
     """Nivel objetivo y previsión de todas las series para una semana (sin stock: el pedido lo calcula quien
     conoce su inventario, p. ej. el frontend)."""
     rows = _rows(pd.Timestamp(week))
-    target = _predict(rows, "q83")
+    target = _predict(rows, "q_target")
     mean = _predict(rows, "mean")
     _log("orders", rows, mean, target)
     out = rows[C.ID_COLS + C.HIERARCHY].astype(int).rename(columns=str.lower)
@@ -235,7 +241,7 @@ def orders_with_stock(req: OrdersRequest) -> dict:
     if not sel.any():
         raise HTTPException(404, "Ninguna de las series enviadas tiene datos esa semana")
     rows, merged = rows[sel], merged[sel].drop(columns="_merge").reset_index(drop=True)
-    target = _predict(rows, "q83")
+    target = _predict(rows, "q_target")
     mean = _predict(rows, "mean")
     position = merged[["on_hand", "in_transit_1", "in_transit_2"]].sum(axis=1).to_numpy()
     qty = order_qty(target, position)
@@ -244,7 +250,7 @@ def orders_with_stock(req: OrdersRequest) -> dict:
     merged["demand_mean"] = np.round(mean.astype(float), 2)
     merged["target_level"] = np.round(target.astype(float), 2)
     merged["order"] = qty
-    return {"week": str(req.week), "model_version": _model()[1], "critical_ratio": round(C.CRITICAL_RATIO, 3),
+    return {"week": str(req.week), "model_version": _model()[1], "quantile_alpha": _quantile_alpha(),
             "series": merged.to_dict("records")}
 
 

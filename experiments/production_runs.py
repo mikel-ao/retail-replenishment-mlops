@@ -11,7 +11,7 @@ Todo se entrena dentro de la imagen de Airflow (Linux, xgboost 3.2.0):
 
 `validar`: retardo 3 y semilla 42 partiendo del v1 registrado (entrenado en el Mac). Todo lo demás se
 entrena aquí, como en producción, así que tiene que dar las mismas decisiones, duelos y costes que
-docs/export (MODEL_CACHE: la caché local de modelos de registry.load_version).
+docs/export/v1_p0833 (MODEL_CACHE: la caché local de modelos de registry.load_version).
 
 Resultados en experiments/cache/production/: costes y métricas por lote, monitorización y eventos.
 """
@@ -29,7 +29,7 @@ import pandas as pd  # noqa: E402
 
 from experiments.zoo import harness, lagged, peak, production  # noqa: E402
 from experiments.zoo import hybrid_replay as hr  # noqa: E402
-from retail import config as C  # noqa: E402
+from experiments.zoo import protocol as P  # noqa: E402
 
 OUT = hr.CACHE / "production"
 SEEDS = [42, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -53,7 +53,7 @@ def one(df, lag: int, seed: int, v1=None, tag: str | None = None, pico: bool = F
         fe = peak.add_feature(fe, df)
     t0 = time.time()
     if v1 == "registrado":
-        bm = pd.read_csv(C.ROOT / "docs" / "export" / "batch_metrics.csv")
+        bm = pd.read_csv(P.PUBLISHED_DIR / "batch_metrics.csv")
         v1 = production.load_registered(1, float(bm.loc[bm["batch"] == 1, "wape_ref"].iloc[0]), lag, fe)
     r = production.run(df, fe, lag, seed, v1=v1)
     OUT.mkdir(parents=True, exist_ok=True)

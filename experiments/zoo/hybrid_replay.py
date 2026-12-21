@@ -3,7 +3,7 @@
 - Benchmark: policy.benchmark_order_up_to, tal cual.
 - Congelado: el híbrido v1 (train_initial.py) en todos los lotes.
 - Sistema: en cada lote, el champion que tenía ese lote. No se repiten los duelos: se toman las
-  promociones publicadas (docs/export/model_events.csv) y se reentrena cada versión con su mismo corte,
+  promociones publicadas (docs/export/v1_p0833/model_events.csv) y se reentrena cada versión con su mismo corte,
   como promote() (Prophet con lo anterior al corte, XGBoost de la media y cuantílico con fit_quantile).
 
 `feature_fn` permite entrenar variantes del híbrido con variables extra (fase 3) sin tocar el pipeline.
@@ -22,7 +22,8 @@ CACHE = Path(__file__).resolve().parents[1] / "cache"
 
 def promotions() -> pd.DataFrame:
     """Versión, lote en el que se promocionó y corte de entrenamiento. v1 es el modelo inicial."""
-    ev = pd.read_csv(C.ROOT / "docs" / "export" / "model_events.csv")
+    from .protocol import PUBLISHED_DIR
+    ev = pd.read_csv(PUBLISHED_DIR / "model_events.csv")
     ev = ev[ev["event"] == "promoted"][["batch", "version"]].astype(int)
     rows = [{"version": 1, "promoted_in": 0, "cutoff": C.STREAM_START}]
     for _, r in ev.sort_values("batch").iterrows():
@@ -63,11 +64,11 @@ def train_version(df, fe, cutoff: pd.Timestamp, feature_fn=None, seed: int | Non
     train = fx[fx["week"] < cutoff]
     if seed is None:
         model = models.fit_xgb(train)
-        q_model = models.fit_quantile(fx, cutoff, model.features_)
+        q_model = models.fit_quantile(fx, cutoff, model.features_, alpha=C.CRITICAL_RATIO)   # las publicadas
     else:
         model = models.fit_xgb(train, {"random_state": seed})
         train_q = fx[fx["week"] <= cutoff - pd.Timedelta(weeks=C.HORIZON)]
-        q_model = models.fit_xgb(train_q, {**models.quantile_params(), "random_state": seed},
+        q_model = models.fit_xgb(train_q, {**models.quantile_params(C.CRITICAL_RATIO), "random_state": seed},
                                  model.features_, target="y3")
     return model, q_model, fx
 
@@ -115,7 +116,7 @@ def predict_registered(fe, version: int, rows_mask) -> pd.DataFrame:
     m = registry.load_version(version)
     r = fe[rows_mask]
     x = pipeline.model_input(r, m.unwrap_python_model().features)
-    out = pd.DataFrame({"S": m.predict(x, params={"kind": "q83"}), "mean": m.predict(x)}, index=r.index)
+    out = pd.DataFrame({"S": m.predict(x, params={"kind": "q_target"}), "mean": m.predict(x)}, index=r.index)
     out["seconds"] = 0.0
     CACHE.mkdir(parents=True, exist_ok=True)
     out.to_parquet(path)

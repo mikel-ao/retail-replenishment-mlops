@@ -189,10 +189,10 @@ def costs_batch(number: int) -> dict:
     champ_of_batch = dict(zip(hist["batch"], hist["model_version"], strict=True))
     frozen_v = str(_version("frozen").version)
 
-    def q83(version: str, mask) -> pd.Series:
+    def q_target(version: str, mask) -> pd.Series:
         m = registry.load_version(version)
         r = rows[mask]
-        return pd.Series(m.predict(model_input(r, m.unwrap_python_model().features), params={"kind": "q83"}),
+        return pd.Series(m.predict(model_input(r, m.unwrap_python_model().features), params={"kind": "q_target"}),
                          index=r.index)
 
     s_champ = pd.Series(np.nan, index=rows.index)
@@ -201,8 +201,8 @@ def costs_batch(number: int) -> dict:
         mask = np.zeros(len(rows), bool)
         for bb in bs:
             mask |= rows["week"].between(bb.start, bb.end).to_numpy()
-        s_champ.loc[rows.index[mask]] = q83(v, mask)
-    s_frozen = q83(frozen_v, np.ones(len(rows), bool))
+        s_champ.loc[rows.index[mask]] = q_target(v, mask)
+    s_frozen = q_target(frozen_v, np.ones(len(rows), bool))
     targets = {
         "sistema": policy._matrix(rows.assign(S=s_champ), "S", weeks).reindex(index).fillna(0),
         "congelado": policy._matrix(rows.assign(S=s_frozen), "S", weeks).reindex(index).fillna(0),
@@ -266,7 +266,7 @@ def promote(number: int, duel_result: dict) -> str:
     b = get_batch(number)
     cutoff = b.end + pd.Timedelta(weeks=1)
     model, comp, fx, train = _fit_hybrid(cutoff)
-    q_model = models.fit_quantile(fx, cutoff, model.features_)
+    q_model = models.fit_quantile(fx, cutoff, model.features_, alpha=C.QUANTILE_ALPHA)
     r = duel_result
     version = registry.log_hybrid(
         model, comp, train, cutoff=b.end, q_model=q_model,

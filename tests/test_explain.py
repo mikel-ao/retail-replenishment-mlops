@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 import xgboost as xgb
 
+from retail import config as C
 from retail import explain, models
 
 
@@ -25,7 +26,7 @@ def _fit(X, y, params):
     return m
 
 
-QUANTILE = {k: v for k, v in models.quantile_params().items() if k not in ("n_estimators", "n_jobs")}
+QUANTILE = {k: v for k, v in models.quantile_params(C.QUANTILE_ALPHA).items() if k not in ("n_estimators", "n_jobs")}
 
 
 @pytest.mark.parametrize("params", [{}, QUANTILE], ids=["tweedie", "cuantil"])

@@ -152,17 +152,19 @@ pd.DataFrame({"lote": week_batch, "versión": {w: champ[b] for w, b in week_batc
 # ## 2. Reproducción de las tres políticas publicadas
 #
 # Antes de evaluar nada nuevo, el arnés (`experiments/zoo/harness.py`) tiene que dar los mismos euros
-# que `pipeline.costs_batch` (`docs/export/batch_costs.csv`). El arnés simula una sola vez las 67 semanas
-# y reparte el coste por lotes; `costs_batch` simula desde el primer lote cada vez, pero como la
-# simulación es causal da lo mismo.
+# que `pipeline.costs_batch` en la ejecución publicada. Se compara con la copia archivada
+# `docs/export/v1_p0833/` (versiones v1-v10, percentil 0,833), no con `docs/export/`, que cambiará cuando
+# se repitan los lotes con el percentil nuevo. El arnés simula una sola vez las 67 semanas y reparte el
+# coste por lotes; `costs_batch` simula desde el primer lote cada vez, pero como la simulación es causal
+# da lo mismo.
 #
 # - **Benchmark**: `policy.benchmark_order_up_to`, tal cual.
 # - **Congelado**: la versión 1 en todos los lotes.
-# - **Sistema**: en cada lote, el champion que tuvo (`docs/export/batch_metrics.csv`). Los duelos no se
-#   repiten: se toman las promociones publicadas (`model_events.csv`).
+# - **Sistema**: en cada lote, el champion que tuvo (`batch_metrics.csv` de la copia). Los duelos no se
+#   repiten: se toman las promociones publicadas (`model_events.csv` de la copia).
 #
 # Los modelos se cargan del registro de MLflow (stack levantado: `postgres`, `minio` y `mlflow`), con la
-# misma llamada que `costs_batch` (`predict(..., params={"kind": "q83"})`). Las previsiones quedan en
+# misma llamada que `costs_batch` (`predict(..., params={"kind": "q_target"})`). Las previsiones quedan en
 # `experiments/cache/` para no depender del stack al volver a ejecutar.
 
 # %%
@@ -343,9 +345,9 @@ rn(seed_stats(seeds_linux)[1].round(3))
 PROD = ROOT / "experiments" / "cache" / "production"
 val = "validacion_lag3_s42_v1registrado"
 vm = pd.read_csv(PROD / f"{val}_monitorizacion.csv").merge(
-    pd.read_csv(ROOT / "docs" / "export" / "batch_metrics.csv"), on="batch", suffixes=("", "_pub"))
+    pd.read_csv(P.PUBLISHED_DIR / "batch_metrics.csv"), on="batch", suffixes=("", "_pub"))
 ve = pd.read_csv(PROD / f"{val}_eventos.csv").merge(
-    pd.read_csv(ROOT / "docs" / "export" / "model_events.csv"), on="batch", suffixes=("", "_pub"))
+    pd.read_csv(P.PUBLISHED_DIR / "model_events.csv"), on="batch", suffixes=("", "_pub"))
 vc = pd.read_csv(PROD / f"{val}_costes.csv")
 check = {
     "WAPE (máx. |Δ|)": (vm["wape"] - vm["wape_pub"]).abs().max(),

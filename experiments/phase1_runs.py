@@ -75,7 +75,7 @@ def q_levels(df, fe, cutoff, seed, alpha, mask) -> pd.Series:
     fx = lagged.add_prophet_features(fe, comp, LAG)
     feats = feature_columns(fx)              # las mismas que models.fit_xgb usa por defecto
     train_q = fx[fx["week"] <= cutoff - pd.Timedelta(weeks=C.HORIZON)]
-    q = models.fit_xgb(train_q, {**models.quantile_params(), "quantile_alpha": alpha, "random_state": seed},
+    q = models.fit_xgb(train_q, {**models.quantile_params(alpha), "random_state": seed},
                        feats, target="y3")
     return models.predict_xgb(q, fx[mask])
 
