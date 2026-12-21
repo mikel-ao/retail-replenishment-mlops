@@ -37,17 +37,34 @@ def _context(tmp_path, meta, with_q=True):
                                       "meta": str(tmp_path / "meta.json")})
 
 
-@pytest.mark.parametrize("meta, expected", [({"quantile_alpha": 0.65}, 0.65), ({}, C.CRITICAL_RATIO)],
+@pytest.mark.parametrize("meta, expected, legacy", [({"quantile_alpha": 0.65}, 0.65, False),
+                                                     ({}, C.CRITICAL_RATIO, True)],
                          ids=["guardado", "versión anterior (v1-v10)"])
-def test_quantile_alpha_read_from_meta(tmp_path, meta, expected):
+def test_quantile_alpha_read_from_meta(tmp_path, meta, expected, legacy):
     m = registry.HybridDemandModel()
     m.load_context(_context(tmp_path, meta))
-    assert m.quantile_alpha == expected
+    assert m.quantile_alpha == expected and m.legacy is legacy
+
+
+def test_legacy_version_refuses_q_target(tmp_path):
+    """Una versión sin quantile_alpha no puede dar el nivel objetivo con kind="q_target" (ni la media)."""
+    m = registry.HybridDemandModel()
+    m.load_context(_context(tmp_path, {}))
+    with pytest.raises(ValueError, match="sin quantile_alpha"):
+        m.predict(None, pd.DataFrame({"week": ["2023-01-02"], "x": [1.0]}), params={"kind": "q_target"})
+
+
+def test_new_version_refuses_legacy_kind(tmp_path):
+    m = registry.HybridDemandModel()
+    m.load_context(_context(tmp_path, {"quantile_alpha": 0.65}))
+    with pytest.raises(ValueError, match="solo para versiones sin"):
+        m.predict(None, pd.DataFrame({"week": ["2023-01-02"], "x": [1.0]}), params={"kind": "q_target_legacy"})
 
 
 def test_unknown_kind_is_an_error():
     """Un nombre antiguo («q83») no puede devolver la media sin avisar."""
     m = registry.HybridDemandModel()
+    m.legacy = False
     for kind in ("q83", "q65"):
         with pytest.raises(ValueError, match="no existe"):
             m.predict(None, pd.DataFrame(), params={"kind": kind})

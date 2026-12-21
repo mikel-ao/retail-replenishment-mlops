@@ -164,7 +164,8 @@ pd.DataFrame({"lote": week_batch, "versión": {w: champ[b] for w, b in week_batc
 #   repiten: se toman las promociones publicadas (`model_events.csv` de la copia).
 #
 # Los modelos se cargan del registro de MLflow (stack levantado: `postgres`, `minio` y `mlflow`), con la
-# misma llamada que `costs_batch` (`predict(..., params={"kind": "q_target"})`). Las previsiones quedan en
+# misma llamada que `costs_batch` (`predict(..., params={"kind": "q_target_legacy"})`: son versiones sin
+# `quantile_alpha`, del percentil 0,833). Las previsiones quedan en
 # `experiments/cache/` para no depender del stack al volver a ejecutar.
 
 # %%

@@ -78,7 +78,8 @@ def _rows(week: pd.Timestamp, store: int | None = None, product: int | None = No
 
 
 def _quantile_alpha() -> float:
-    """Percentil del nivel objetivo del modelo cargado (de su meta.json; ver registry.LEGACY_QUANTILE_ALPHA)."""
+    """Percentil del nivel objetivo del modelo cargado (de su meta.json). Con una versión sin quantile_alpha
+    el nivel objetivo ya da error (registry.HybridDemandModel.predict)."""
     return round(float(_model()[0].unwrap_python_model().quantile_alpha), 3)
 
 

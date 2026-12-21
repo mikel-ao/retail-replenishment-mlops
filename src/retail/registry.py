@@ -15,9 +15,10 @@ import pandas as pd
 from .config import CRITICAL_RATIO, HIERARCHY
 
 # Las versiones registradas antes de guardar quantile_alpha (v1-v10, las publicadas) se entrenaron todas
-# con el ratio crítico.
+# con el ratio crítico. Su nivel objetivo solo se pide con kind="q_target_legacy": con "q_target" es un
+# error, para que una versión antigua no se use sin querer como si tuviera el percentil actual.
 LEGACY_QUANTILE_ALPHA = CRITICAL_RATIO
-KINDS = ("mean", "q_target")
+KINDS = ("mean", "q_target", "q_target_legacy")
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "vn2-demand")
 EXPERIMENT = os.environ.get("MLFLOW_EXPERIMENT", "vn2-demand")
@@ -47,23 +48,32 @@ class HybridDemandModel(mlflow.pyfunc.PythonModel):
         meta = json.loads(Path(context.artifacts["meta"]).read_text())
         self.features = meta["features"]
         self.categories = meta["categories"]
-        self.quantile_alpha = meta.get("quantile_alpha", LEGACY_QUANTILE_ALPHA) if self.q_model else None
+        self.legacy = "quantile_alpha" not in meta           # registrada antes de guardar el percentil
+        self.quantile_alpha = None
+        if self.q_model is not None:
+            self.quantile_alpha = LEGACY_QUANTILE_ALPHA if self.legacy else meta["quantile_alpha"]
 
     def predict(self, context, model_input: pd.DataFrame, params=None) -> np.ndarray:
         """kind="mean": demanda media de la semana (por defecto).
         kind="q_target": nivel objetivo, el percentil `quantile_alpha` de la demanda acumulada de esa semana
-        y las 2 siguientes (para pedir). Cualquier otro valor es un error: así un nombre antiguo («q83»)
-        no devuelve la media sin avisar."""
+        y las 2 siguientes (para pedir). Error si la versión no guardó quantile_alpha (v1-v10).
+        kind="q_target_legacy": lo mismo, solo para esas versiones antiguas (percentil 0,833).
+        Cualquier otro valor es un error: así un nombre antiguo («q83») no devuelve la media sin avisar."""
         kind = (params or {}).get("kind", "mean")
         if kind not in KINDS:
             raise ValueError(f"kind={kind!r} no existe: usa uno de {KINDS}")
+        if kind == "q_target" and self.legacy:
+            raise ValueError("Esta versión se registró sin quantile_alpha (percentil 0,833, anterior a "
+                             "config.QUANTILE_ALPHA): kind='q_target' no vale; usa 'q_target_legacy' a propósito")
+        if kind == "q_target_legacy" and not self.legacy:
+            raise ValueError("kind='q_target_legacy' es solo para versiones sin quantile_alpha; usa 'q_target'")
         from retail.hybrid import add_prophet_features
         df = model_input.copy()
         df["week"] = pd.to_datetime(df["week"])
         for c, cats in self.categories.items():
             df[c] = pd.Categorical(df[c], categories=cats)
         fx = add_prophet_features(df, self.comp)
-        model = self.q_model if kind == "q_target" else self.model
+        model = self.model if kind == "mean" else self.q_model
         if model is None:
             raise ValueError("Este modelo no tiene modelo cuantílico")
         return np.clip(model.predict(fx[self.features]), 0, None)

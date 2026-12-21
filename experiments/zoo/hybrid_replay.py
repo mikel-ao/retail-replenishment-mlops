@@ -116,7 +116,7 @@ def predict_registered(fe, version: int, rows_mask) -> pd.DataFrame:
     m = registry.load_version(version)
     r = fe[rows_mask]
     x = pipeline.model_input(r, m.unwrap_python_model().features)
-    out = pd.DataFrame({"S": m.predict(x, params={"kind": "q_target"}), "mean": m.predict(x)}, index=r.index)
+    out = pd.DataFrame({"S": m.predict(x, params={"kind": "q_target_legacy"}), "mean": m.predict(x)}, index=r.index)
     out["seconds"] = 0.0
     CACHE.mkdir(parents=True, exist_ok=True)
     out.to_parquet(path)
