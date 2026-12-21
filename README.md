@@ -208,22 +208,22 @@ TiRex y TimesFM 2.5) y Kumo Forecast (encoder preentrenado congelado con una cab
 Resumen (coste en euros; con semillas, media ± desviación de 10; tabla completa en
 [`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv)):
 
-| Modelo | Empresa u origen | Tipo | Percentil | Coste 17 lotes (€) | Lotes 1–13 | Lotes 14–17 | WAPE |
-|---|---|---|---|---:|---:|---:|---:|
-| benchmark calibrado (3 semanas de cobertura) | SupChains (VN2) | regla | — | 51.823 | 41.639 | 10.184 | 0,584 |
-| híbrido (reentreno por lote), retardo 3 | este trabajo | ML tabular | 0,65 | 52.227 ± 198 | 41.362 | 10.865 | 0,563 |
-| híbrido (reentreno por lote), retardo 1 | este trabajo | ML tabular | 0,65 | 52.543 ± 381 | 41.621 | 10.922 | 0,551 |
-| híbrido (sin reentreno), retardo 3 | este trabajo | ML tabular | 0,65 | 54.142 ± 358 | 42.218 | 11.923 | 0,575 |
-| benchmark + percentil | SupChains (VN2) | regla | 0,55 | 53.527 | 42.752 | 10.775 | 0,584 |
-| Chronos-2 con covariables | Amazon | preentrenado zero-shot | 0,70 | 57.761 | 43.709 | 14.052 | 0,544 |
-| benchmark publicado (4 semanas de cobertura) | SupChains (VN2) | regla | — | 57.870 | 46.003 | 11.868 | 0,584 |
-| híbrido (reentreno por lote), publicado | este trabajo | ML tabular | 0,833 | 59.453 | 44.794 | 14.659 | 0,560 |
-| Chronos-2 | Amazon | preentrenado zero-shot | 0,70 | 60.158 | 46.698 | 13.460 | 0,548 |
-| TimesFM 2.5 | Google | preentrenado zero-shot | 0,75 | 61.251 | 48.066 | 13.185 | 0,546 |
-| TiRex | NXAI | preentrenado zero-shot | 0,70 | 61.271 | 47.217 | 14.054 | 0,548 |
-| Croston SBA | Syntetos & Boylan (2005) | clásico | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
-| Kumo (cabeza fija) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 65.618 | 50.379 | 15.239 | 0,624 |
-| Kumo (cabeza reentrenada por lote) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 67.212 | 49.978 | 17.234 | 0,610 |
+| Modelo | Empresa u origen | Tipo | Arquitectura | Percentil | Coste 17 lotes (€) | Lotes 1–13 | Lotes 14–17 | WAPE |
+|---|---|---|---|---|---:|---:|---:|---:|
+| benchmark calibrado (3 semanas de cobertura) | SupChains (VN2) | regla | media móvil × factor estacional | — | 51.823 | 41.639 | 10.184 | 0,584 |
+| híbrido (reentreno por lote), retardo 3 | este trabajo | ML tabular | árboles de gradiente (XGBoost) + Prophet | 0,65 | 52.227 ± 198 | 41.362 | 10.865 | 0,563 |
+| híbrido (reentreno por lote), retardo 1 | este trabajo | ML tabular | árboles de gradiente (XGBoost) + Prophet | 0,65 | 52.543 ± 381 | 41.621 | 10.922 | 0,551 |
+| híbrido (sin reentreno), retardo 3 | este trabajo | ML tabular | árboles de gradiente (XGBoost) + Prophet | 0,65 | 54.142 ± 358 | 42.218 | 11.923 | 0,575 |
+| benchmark + percentil | SupChains (VN2) | regla | media móvil × factor estacional | 0,55 | 53.527 | 42.752 | 10.775 | 0,584 |
+| Chronos-2 con covariables | Amazon | preentrenado zero-shot | transformer (encoder) | 0,70 | 57.761 | 43.709 | 14.052 | 0,544 |
+| benchmark publicado (4 semanas de cobertura) | SupChains (VN2) | regla | media móvil × factor estacional | — | 57.870 | 46.003 | 11.868 | 0,584 |
+| híbrido (reentreno por lote), publicado | este trabajo | ML tabular | árboles de gradiente (XGBoost) + Prophet | 0,833 | 59.453 | 44.794 | 14.659 | 0,560 |
+| Chronos-2 | Amazon | preentrenado zero-shot | transformer (encoder) | 0,70 | 60.158 | 46.698 | 13.460 | 0,548 |
+| TimesFM 2.5 | Google | preentrenado zero-shot | transformer (decoder) | 0,75 | 61.251 | 48.066 | 13.185 | 0,546 |
+| TiRex | NXAI | preentrenado zero-shot | xLSTM | 0,70 | 61.271 | 47.217 | 14.054 | 0,548 |
+| Croston SBA | Syntetos & Boylan (2005) | clásico | suavizado exponencial (demanda intermitente) | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
+| Kumo (cabeza fija) | NVIDIA | preentrenado con cabeza entrenada | transformer (encoder MOMENT, congelado) + cabeza | 0,75 | 65.618 | 50.379 | 15.239 | 0,624 |
+| Kumo (cabeza reentrenada por lote) | NVIDIA | preentrenado con cabeza entrenada | transformer (encoder MOMENT, congelado) + cabeza | 0,75 | 67.212 | 49.978 | 17.234 | 0,610 |
 
 ![Coste por modelo con el percentil de validación](docs/img/comparativa/a_coste_por_modelo.png)
 
