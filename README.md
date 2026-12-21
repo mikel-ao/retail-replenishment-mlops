@@ -288,17 +288,17 @@ Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LIC
   58(2), 332–347. https://doi.org/10.1080/00036846.2025.2452538
 - Elorza, M., Segura, S. and Castellano, E. (2025). *Applied Economics Letters*, 32(17).
   https://doi.org/10.1080/13504851.2024.2333995
-- Taylor, S. J. and Letham, B. (2018). Forecasting at scale. *The American Statistician*, 72(1), 37–45.
-  https://doi.org/10.1080/00031305.2017.1380080
-- Chen, T. and Guestrin, C. (2016). XGBoost: a scalable tree boosting system. *Proceedings of the 22nd ACM
-  SIGKDD Conference*, 785–794. https://doi.org/10.1145/2939672.2939785
-- Croston, J. D. (1972). Forecasting and stock control for intermittent demands. *Operational Research
+- Taylor, S. J. & Letham, B. (2018). Forecasting at Scale. *The American Statistician*, 72(1), 37–45.
+  doi:10.1080/00031305.2017.1380080
+- Chen, T. & Guestrin, C. (2016). XGBoost: A Scalable Tree Boosting System. *KDD '16*, 785–794.
+  doi:10.1145/2939672.2939785
+- Croston, J. D. (1972). Forecasting and Stock Control for Intermittent Demands. *Operational Research
   Quarterly*, 23(3), 289–303.
-- Syntetos, A. A. and Boylan, J. E. (2005). The accuracy of intermittent demand estimates. *International
-  Journal of Forecasting*, 21(2), 303–314.
-- Teunter, R. H., Syntetos, A. A. and Babai, M. Z. (2011). Intermittent demand: linking forecasting to
-  inventory obsolescence. *European Journal of Operational Research*, 214(3), 606–615.
-- Hyndman, R. J., Koehler, A. B., Snyder, R. D. and Grose, S. (2002). A state space framework for automatic
+- Syntetos, A. A. & Boylan, J. E. (2005). The accuracy of intermittent demand estimates. *International
+  Journal of Forecasting*, 21(2), 303–314. doi:10.1016/j.ijforecast.2004.10.001
+- Teunter, R. H., Syntetos, A. A. & Babai, M. Z. (2011). Intermittent demand: Linking forecasting to inventory
+  obsolescence. *European Journal of Operational Research*, 214(3), 606–615. doi:10.1016/j.ejor.2011.05.018
+- Hyndman, R. J., Koehler, A. B., Snyder, R. D. & Grose, S. (2002). A state space framework for automatic
   forecasting using exponential smoothing methods. *International Journal of Forecasting*, 18(3), 439–454.
 - Ansari, A. F. et al. (2025). Chronos-2: from univariate to universal forecasting. arXiv:2510.15821.
 - Das, A., Kong, W., Sen, R. and Zhou, Y. (2024). A decoder-only foundation model for time-series forecasting.
@@ -308,11 +308,10 @@ Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LIC
   arXiv:2505.23719.
 - Goswami, M., Szafer, K., Choudhry, A., Cai, Y., Li, S. and Dubrawski, A. (2024). MOMENT: a family of open
   time-series foundation models. *ICML 2024*, PMLR 235, 16115–16152. arXiv:2402.03885.
-- NVIDIA. Kumo Forecast (formerly NV-Tesseract Forecasting). Repository NVIDIA/Kumo-TS, commit ad459475. Method
-  paper cited there: *Memory-Augmented Forecasting: Scalability and Generalization Across Temporal Domains*,
-  IEEE BigData 2025.
-- Software: Garza, F., Mergenthaler Canseco, M., Challú, C. and Olivares, K. G. (2022). *StatsForecast:
-  lightning fast forecasting with statistical and econometric models*. PyCon Salt Lake City.
+- NVIDIA. Kumo Forecast. Code: repository NVIDIA/Kumo-TS, commit ad459475. Model card:
+  https://huggingface.co/nvidia/Kumo-Forecast
+- Software: Garza, A., Mergenthaler Canseco, M., Challú, C. & Olivares, K. G. (2022). *StatsForecast:
+  Lightning fast forecasting with statistical and econometric models*. PyCon Salt Lake City, Utah, US 2022.
   https://github.com/Nixtla/statsforecast
 
 TiRex: Built with technology from NXAI.
