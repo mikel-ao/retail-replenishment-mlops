@@ -136,6 +136,71 @@ champion que estaba en producción entonces (v9), para no explicar enero con un 
 
 ---
 
+## Comparativa de modelos
+
+`notebooks/05_comparativa_modelos.ipynb` ([cuaderno 05](notebooks/05_comparativa_modelos.ipynb)) compara el
+híbrido con otros modelos de previsión usando el mismo simulador, la misma política de pedidos y los mismos 17
+lotes: el benchmark de VN2, modelos clásicos de demanda intermitente (Croston SBA, TSB, ETS y estacional
+ingenua, con statsforecast), modelos preentrenados zero-shot (Chronos-2, TiRex y TimesFM 2.5) y Kumo Forecast
+(encoder preentrenado congelado con una cabeza entrenada con VN2).
+
+**Protocolo**
+
+- **Misma información al pedir**: ventas hasta la semana anterior (regla de VN2), mismo nivel objetivo de 3
+  semanas y mismo simulador de costes, comprobado al céntimo frente a los costes publicados.
+- **Las decisiones se toman en la validación de 2022** (12 semanas, de octubre a diciembre) y se fijan antes de
+  mirar los lotes: el percentil del nivel objetivo de cada modelo y, en el benchmark, sus semanas de cobertura.
+- **Mismas oportunidades para el benchmark**: también elige en la validación sus semanas de cobertura (3 en
+  lugar de 4); es el «benchmark calibrado».
+- **Ruido**: el híbrido se repite con 10 semillas, todo entrenado en el mismo entorno (imagen de Airflow);
+  los demás modelos son deterministas.
+- **Producción simulada con las mismas reglas** que `pipeline.py`: cada variante decide sus reentrenamientos y
+  promociones.
+
+Resumen (coste en euros; con semillas, media ± desviación de 10; tabla completa en
+[`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv)):
+
+| Modelo | Empresa u origen | Tipo | Percentil | Coste 17 lotes (€) | Lotes 1–13 | Lotes 14–17 | WAPE |
+|---|---|---|---|---:|---:|---:|---:|
+| benchmark calibrado (3 semanas de cobertura) | SupChains (VN2) | regla | — | 51.823 | 41.639 | 10.184 | 0,584 |
+| híbrido (reentreno por lote), retardo 3 | este trabajo | ML tabular | 0,65 | 52.227 ± 198 | 41.362 | 10.865 | 0,563 |
+| híbrido (reentreno por lote), retardo 1 | este trabajo | ML tabular | 0,65 | 52.543 ± 381 | 41.621 | 10.922 | 0,551 |
+| híbrido (sin reentreno), retardo 3 | este trabajo | ML tabular | 0,65 | 54.142 ± 358 | 42.218 | 11.923 | 0,575 |
+| benchmark + percentil | SupChains (VN2) | regla | 0,55 | 53.527 | 42.752 | 10.775 | 0,584 |
+| Chronos-2 con covariables | Amazon | preentrenado zero-shot | 0,70 | 57.761 | 43.709 | 14.052 | 0,544 |
+| benchmark publicado (4 semanas de cobertura) | SupChains (VN2) | regla | — | 57.870 | 46.003 | 11.868 | 0,584 |
+| híbrido (reentreno por lote), publicado | este trabajo | ML tabular | 0,833 | 59.453 | 44.794 | 14.659 | 0,560 |
+| Chronos-2 | Amazon | preentrenado zero-shot | 0,70 | 60.158 | 46.698 | 13.460 | 0,548 |
+| TimesFM 2.5 | Google | preentrenado zero-shot | 0,75 | 61.251 | 48.066 | 13.185 | 0,546 |
+| TiRex | NXAI | preentrenado zero-shot | 0,70 | 61.271 | 47.217 | 14.054 | 0,548 |
+| Croston SBA | Nixtla (statsforecast) | clásico | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
+| Kumo (cabeza fija) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 65.618 | 50.379 | 15.239 | 0,624 |
+| Kumo (cabeza reentrenada por lote) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 67.212 | 49.978 | 17.234 | 0,610 |
+
+![Coste por modelo con el percentil de validación](docs/img/comparativa/a_coste_por_modelo.png)
+
+![WAPE frente a coste](docs/img/comparativa/c_wape_frente_a_coste.png)
+
+- **Lo que más pesa es la política, no el modelo.** Pasar del percentil 0,833 (ratio crítico de una semana) al
+  elegido en la validación baja el coste del híbrido entre 7.000 y 13.100 € según la variante, y el de los
+  demás modelos entre 10.500 y 59.500 €. Una unidad sobrante no paga almacenaje una sola semana, sino unas 2 de
+  media. Ver [figuras](docs/img/comparativa/) (b) y (e).
+- **El benchmark calibrado es ~0,8 % más barato que el híbrido** (51.823 € frente a 52.227 ± 198 €) y el
+  híbrido no lo bate con ninguna de las 10 semillas. El híbrido gana en 2023 (lotes 1–13) y pierde en
+  enero–abril de 2024 (lotes 14–17).
+- **Mejor previsión media no significa menor coste**: los preentrenados tienen el mejor WAPE (0,544–0,548),
+  pero cuestan entre 5.900 y 9.400 € más que el benchmark calibrado.
+- **Kumo** queda por detrás del benchmark, de los híbridos y de los preentrenados zero-shot (65.618 € con la
+  cabeza fija). Vale para esta configuración: la cabeza no llegó a converger en las 3 épocas fijadas de antemano.
+
+Con el percentil 0,65 en producción (`QUANTILE_ALPHA`), la nueva ejecución de los 17 lotes en Airflow cuesta
+52.409 € (semilla 42), frente a los 59.453 € de la publicada. Las figuras de la comparativa están en
+`docs/img/comparativa/` (PDF y PNG) y se generan con `python experiments/figuras_comparativa.py`.
+
+*TiRex: Built with technology from NXAI.*
+
+---
+
 ## Cómo ejecutarlo
 
 **Requisitos:** Docker Desktop (6 GB de RAM como mínimo) y conda.
