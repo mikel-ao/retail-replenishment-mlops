@@ -34,7 +34,7 @@ order time and the same 16 batches of 4 weeks and one of 3 (67 order weeks, Janu
 
 ## The problem
 
-Data: the VN2 Inventory Planning Challenge (Vandeput, 2025), weekly sales of 599 store × product series with
+Data: the VN2 Inventory Planning Challenge (Vandeput, 2026), weekly sales of 599 store × product series with
 anonymized products and stores, from April 2021 to June 2024.
 
 - **Costs**: €1 per unit of lost sales (shortage) and €0.20 per unit and week of stock left on hand at the end
@@ -90,6 +90,9 @@ Details (percentile aggregation, covariates, validation curves, extra variants):
 
 ## Results
 
+Paper: [*Policy before model: a cost-based comparison of retrained gradient-boosted trees and time-series
+foundation models for weekly replenishment*](docs/paper/paper.pdf) (tag `paper-v1`).
+
 Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full table, also with percentile
 0.833 for every model: [`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv).
 
@@ -98,7 +101,7 @@ Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full 
 | VN2 benchmark, 3 weeks of cover (calibrated) | rule | — | 51,823 | 41,639 | 10,184 | 0.584 |
 | Hybrid, retrained per batch, lag 3 | tabular ML | 0.65 | 52,227 ± 198 | 41,362 | 10,865 | 0.563 |
 | Hybrid, retrained per batch, lag 1 | tabular ML | 0.65 | 52,543 ± 381 | 41,621 | 10,922 | 0.551 |
-| VN2 benchmark + quantile | rule | 0.55 | 53,527 | 42,752 | 10,775 | 0.584 |
+| VN2 benchmark + percentile | rule | 0.55 | 53,527 | 42,752 | 10,775 | 0.584 |
 | Hybrid, no retraining, lag 3 | tabular ML | 0.65 | 54,142 ± 358 | 42,218 | 11,923 | 0.575 |
 | Chronos-2 + covariates | foundation, zero-shot | 0.70 | 57,761 | 43,709 | 14,052 | 0.544 |
 | VN2 benchmark, 4 weeks of cover (published) | rule | — | 57,870 | 46,003 | 11,868 | 0.584 |
@@ -289,7 +292,7 @@ Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LIC
 
 ## References
 
-- Vandeput, N. (2025). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo.
+- Vandeput, N. (2026). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo.
   https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
 - Elorza, M., Segura, S. and Castellano, E. (2026). Reducing product waste within the retail industry: a
   post-COVID-19 era study on enhancing demand prediction with hybrid prediction models. *Applied Economics*,
