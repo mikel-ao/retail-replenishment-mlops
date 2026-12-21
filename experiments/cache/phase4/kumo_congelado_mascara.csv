@@ -1,0 +1,3 @@
+muestras,n,huecos (% de los puntos con historia),relleno inicial (% de todos los puntos),parches con historia y algún hueco (%),puntos con máscara 0 (% total)
+entrenamiento (todo lo anterior al último lote),78852,6.241295810697213,70.78178303974533,16.217641350664696,72.60538
+predicción (2022 y lotes),63098,6.180580446305461,63.78050438405338,16.20691017822095,66.01908

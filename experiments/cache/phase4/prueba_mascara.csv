@@ -1,0 +1,4 @@
+comparación,máx. |Δ| previsión,media |Δ| previsión,series con previsión distinta,máx. |Δ| encoder
+principal frente a ceros,28.727615356445312,2.322645425796509,20,0.6490304470062256
+principal frente a cero_mascara,1.0673942565917969,0.07272769510746002,20,0.48436570167541504
+cero_mascara frente a ceros,28.965003967285156,2.3250248432159424,20,0.5190374255180359
