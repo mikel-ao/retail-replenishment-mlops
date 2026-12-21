@@ -78,14 +78,14 @@ Figures (a)–(f) are the untitled PDFs in `docs/img/comparativa/`. Captions go 
   (WAPE and drift triggers, challenger/champion duel, 1 % promotion threshold).
 - Time-series foundation models: Chronos-2 (with and without covariates), TimesFM 2.5, TiRex zero-shot;
   Kumo Forecast (frozen MOMENT encoder + trained head, fixed or retrained per batch). Classical: Croston SBA,
-  TSB, AutoETS, seasonal naive, run with statsforecast (software).
+  TSB, AutoETS, seasonal naive, run with statsforecast (software). AutoETS has no seasonal component because
+  of a library limitation (no seasonal period above 24); the TSB smoothing constants were not tuned.
 - From per-step forecasts to a three-week percentile: own quantiles (zero-shot) or empirical residuals
   (point forecasts), aggregation methods (a)/(b)/(c).
 - Table 2: models by type, origin, architecture, input information, retraining. References:
   `taylor2018prophet`, `chen2016xgboost`, `koenker1978quantiles`, `elorza2026hybrid`, `ansari2025chronos2`,
   `das2024timesfm`, `auer2025tirex`, `goswami2024moment`, `nvidia2026kumo`, `syntetos2005sba`,
-  `teunter2011tsb`, `hyndman2002ets`, `garza2022statsforecast`, `vn2dataset`, `sculley2015debt`,
-  `gama2014drift`.
+  `teunter2011tsb`, `hyndman2002ets`, `garza2022statsforecast`, `vn2dataset`, `gama2014drift`.
 
 ### 5. Experimental protocol (1.75 pages, including 5.1)
 - Five rules: inventory position with sales up to *t−1* for all models (time-series models get context up
@@ -129,6 +129,9 @@ Figures (a)–(f) are the untitled PDFs in `docs/img/comparativa/`. Captions go 
 - Per period (Figure d): hybrid ahead of the calibrated rule in 2023, behind in January–April 2024, with all
   seeds.
 - Deployed system (Figure f): published run 59,453 € → 52,409 € with the validated percentile.
+- Prepared sentence on the classical configurations: "AutoETS ran without a seasonal component, because of a
+  limitation of the library, and the TSB smoothing constants were not tuned; their costs describe these
+  configurations rather than the best that each method can reach." 
 - References: none new (cite `vn2dataset` for the benchmark rule if needed).
 
 ### 7. Discussion (1.5 pages)
@@ -142,14 +145,22 @@ Figures (a)–(f) are the untitled PDFs in `docs/img/comparativa/`. Captions go 
 - Critical ratio applied to one period: a surplus unit stays about 2 weeks; fixed point 0.69–0.72 vs.
   validated 0.65–0.70; relate to the cost-aware ordering policy of the VN2 winner (Szabłowski), without
   comparing figures.
+- The validation does not rank the models either (Table 3): the hybrid is the cheapest model on validation
+  (€10,612) but not in the batches, where the calibrated rule is (€51,823 vs. €52,227); the classical methods
+  rank ahead of the zero-shot foundation models on validation (Croston SBA €11,267, TSB €11,221 vs.
+  €12,088–12,270) and behind them in the batches (€62,648–64,008 vs. €57,761–61,271).
+- Platform effect: the same code, data and seed cost €56,975 on macOS and €60,076 on Linux; relate to hidden
+  technical debt and environment dependence in ML systems (Sculley et al.).
 - The validation underestimates the size of the percentile effect (Figure e): ~480 € over 12 weeks vs.
   ~8,600 € over 17 batches; plausible, unverified explanation (rising demand in the validation period).
-- Figures: (e). References: `chin2026accuracy`, `fukuhara2026bridging`, `elmachtoub2022spo`,
-  `makridakis2022m5`, `shchur2025fevbench`, `huh2009lostsales`, `szablowski2026vn2`.
+- Figures: (e); Table 3. References: `chin2026accuracy`, `fukuhara2026bridging`, `elmachtoub2022spo`,
+  `makridakis2022m5`, `shchur2025fevbench`, `huh2009lostsales`, `szablowski2026vn2`, `sculley2015debt`.
 
 ### 8. Limitations (0.5 page)
-- One dataset, one retailer, anonymized products; 17 batches (67 weeks).
+- One dataset, one retailer, anonymized products; 17 batches (67 order weeks).
 - VN2 costs fixed and equal for all products.
+- Classical configurations: AutoETS without seasonality (library limitation, no seasonal period above 24);
+  TSB smoothing constants not tuned.
 - Kumo undertrained (3 epochs fixed a priori; loss still falling 5–8 % in the last epoch): the result holds
   for this configuration.
 - The validation underestimates the size of the percentile effect; deterministic models have no seed-based

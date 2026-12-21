@@ -48,13 +48,13 @@ models use as categorical inputs.
 $k-1$, and it arrives at the start of week $k+2$. Because the next order arrives in week $k+3$, the stock on
 hand plus the stock in transit after ordering has to cover the demand of weeks $k$, $k+1$ and $k+2$. We write
 $y_{3,k} = d_k + d_{k+1} + d_{k+2}$ for this three-week demand. Demand that cannot be served is lost. Each
-unit of lost sales costs $b = 1$~€ and each unit on hand at the end of a week costs $h = 0.20$~€; the two
+unit of lost sales costs €1 ($b$) and each unit on hand at the end of a week costs €0.20 ($h$); the two
 costs are the same for every product (Table~\ref{tab:problem}).
 
 \paragraph{Censored demand.} In a week without stock, sales are a lower bound on demand. We treat demand in
 those weeks as missing rather than as zero, both in training targets and in metrics. Stock-outs are 2.7\,\%
-of the series-weeks in the validation period. Treating censored observations as missing, rather than as
-demand, is the usual starting point for inventory control with censored demand \citep{huh2011censored}.
+of the series-weeks in the validation period. \citet{huh2011censored} treat such observations as censored and
+estimate demand with a Kaplan--Meier estimator; we take the simpler approach of treating them as missing.
 
 \paragraph{Periods.} Data up to 26 December 2022 are used for the initial training of every model that is
 trained. The last 12 order weeks of that period (10 October to 26 December 2022) form the validation period,
@@ -63,7 +63,7 @@ order weeks, from 2 January 2023 to 8 April 2024, split into 17 batches as in th
 batches of four weeks and a final batch of three. The simulation starts from the stock state observed at the
 beginning of 2023. The first two weeks are excluded from the cost, because no order placed in the evaluation
 period can arrive before week 3. The simulator reproduces the official VN2 cost of the benchmark orders in the
-competition round (4,334.0~€).
+competition round (€4,334.0).
 
 \begin{table}[t]
   \centering
@@ -75,8 +75,8 @@ competition round (4,334.0~€).
     Item & Value \\
     \midrule
     Series & 599 store--product pairs, weekly, April 2021 -- June 2024 \\
-    Shortage cost $b$ & 1~€ per unit of lost sales \\
-    Holding cost $h$ & 0.20~€ per unit on hand at the end of a week \\
+    Shortage cost $b$ & €1 per unit of lost sales \\
+    Holding cost $h$ & €0.20 per unit on hand at the end of a week \\
     Information at order time & sales up to week $k-1$ \\
     Lead time & 2 weeks (order for week $k$ arrives at the start of $k+2$) \\
     Demand to cover & $y_{3,k} = d_k + d_{k+1} + d_{k+2}$ \\
@@ -128,8 +128,7 @@ of the series; week of year, month and holiday indicators; and the six hierarchy
 variables. All row features use sales up to $t-3$ (lag 3), a choice made when the production system was
 built. A lag-1 variant shifts every lag and window by two weeks (lags 1, 2, 3, 6, 13 and 52).
 
-\paragraph{Retraining per batch.} The retrained variant applies the rules of the production pipeline
-\citep{sculley2015debt}. After each batch, the pipeline computes the WAPE of the current model (the champion)
+\paragraph{Retraining per batch.} The retrained variant applies the rules of the production pipeline. After each batch, the pipeline computes the WAPE of the current model (the champion)
 and the Jensen--Shannon distance of five features between the batch and the 52 weeks before the champion's
 training cutoff \citep{gama2014drift}. It retrains if the WAPE exceeds the champion's reference WAPE by more
 than 10\,\% or if at least 30\,\% of the features drift (distance above 0.10). A challenger is trained without
@@ -160,8 +159,9 @@ Croston's method with the Syntetos--Boylan correction (SBA) \citep{croston1972,s
 \citep{teunter2011tsb} with smoothing constants $\alpha_d = \alpha_p = 0.1$ (the same smoothing as SBA, not
 tuned), automatic exponential smoothing in state-space form \citep{hyndman2002ets} and a 52-week seasonal naive
 forecast are refitted in every order week with the history up to $t-1$, using the statsforecast library
-\citep{garza2022statsforecast}. The library does not support seasonal periods above 24, so the automatic
-exponential smoothing model has no seasonal component. When a series has no observation one year earlier,
+\citep{garza2022statsforecast}. Two simplifications follow from this setup. Because of a limitation of the
+library, which does not support seasonal periods above 24, the automatic exponential smoothing model (AutoETS)
+has no seasonal component. The smoothing constants of TSB were not tuned. When a series has no observation one year earlier,
 the seasonal naive forecast falls back to the mean of the last 13 weeks.
 
 \subsection{From per-step forecasts to a three-week quantile}
@@ -226,7 +226,7 @@ The protocol fixes five rules for all models:
   seed.
   \item \emph{One simulator.} All target levels go through the same simulator and the same batch split. It
   reproduces the official VN2 benchmark cost and the published costs of the production system to the cent
-  (59,453~€ for the retrained hybrid, 62,003~€ for the frozen hybrid and 57,870~€ for the benchmark, at
+  (€59,453 for the retrained hybrid, €62,003 for the frozen hybrid and €57,870 for the benchmark, at
   $p = 0.833$). Each hybrid variant repeats the monitoring, retraining and promotion rules of the pipeline and
   takes its own decisions; with lag 3, seed 42 and the registered initial version it reproduces the published
   run decision by decision.
@@ -253,8 +253,8 @@ context contains no observation at all, because the series has just started. The
 forecast, which is zero there, as for the other models without history.
 
 Table~\ref{tab:validation} lists the decisions. No model chooses $p = 0.833$. The validation curves are flat
-near their minimum: for the hybrid with lag 1 the costs at 0.65 and 0.70 differ by 10~€, less than the
-standard deviation over seeds, and with lag 3 by 44~€.
+near their minimum: for the hybrid with lag 1 the costs at 0.65 and 0.70 differ by €10, less than the
+standard deviation over seeds, and with lag 3 by €44.
 
 \begin{table}[t]
   \centering
@@ -331,9 +331,9 @@ times: the interval between the start of the fixed-head step and the start of th
 order weeks), minus the logged training time of its two heads (275~s); it includes data loading and is
 therefore an upper bound.
 
-\paragraph{Platform sensitivity.} The cost of the tree models depends on the platform on which they are
+\paragraph{Platform sensitivity.} The cost of the hybrid depends on the platform on which it is
 trained: with the same code, data, seed and promotion schedule, the published retrained hybrid costs
-56,975~€ when all versions are trained on macOS and 60,076~€ when all are trained on Linux ($p = 0.833$).
+€56,975 when all versions are trained on macOS and €60,076 when all are trained on Linux ($p = 0.833$).
 For this reason all hybrid results in this paper use a single environment, the container.
 
 {\sloppy
@@ -347,6 +347,191 @@ model, variant and percentile, is the file \path{docs/export/comparativa_modelos
 
 \section{Results}
 \label{sec:results}
+
+Costs are totals over the 17 batches unless stated otherwise. For the hybrid they are means $\pm$ standard
+deviations over the 10 seeds; all other models are deterministic and were run once.
+
+\subsection{Effect of the percentile}
+
+Figure~\ref{fig:policy} compares, for each model, the cost with the single-period critical ratio ($p = 0.833$)
+and with the percentile chosen on validation. The retrained hybrid with lag 3 goes from
+€60,859 $\pm$ 609 to €52,227 $\pm$ 198, a paired difference of $-$€8,632 $\pm$ 608 that is negative for all
+10 seeds; with lag 1 the difference is $-$€8,945 $\pm$ 858. For the frozen hybrid the change is about
+$-$€13,000, and for the other models it ranges from $-$€10,460 (TimesFM 2.5) to $-$€59,459 (seasonal naive).
+At $p = 0.833$ the target level is between 1.42 and 2.43 times the realized three-week demand, depending on
+the model; at the validated percentiles, between 0.94 and 1.60.
+
+For each of the 17 models evaluated with both settings, the cost of using the critical ratio instead of the
+validated percentile is larger than the gap between that model, at its validated percentile, and the lowest
+cost observed (the calibrated rule, €51,823). The smallest margin is that of TimesFM 2.5: €10,460 for the
+percentile against a gap of €9,428. For the rule, the analogous change (from four to three weeks of cover)
+is worth €6,047.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{b_politica_frente_a_modelo.pdf}
+  \caption{Cost over the 17 batches with the single-period critical ratio ($p = 0.833$) and with the
+  percentile chosen on the 2022 validation, per model. For the rule, four and three weeks of cover. Hybrid
+  values are means over 10 seeds.}
+  \label{fig:policy}
+\end{figure}
+
+\subsection{Costs at the validated settings}
+
+Table~\ref{tab:results} and Figure~\ref{fig:cost} give the costs with the settings chosen on validation. The
+lowest cost, €51,823, is that of the calibrated rule (the benchmark with three weeks of cover). The retrained
+hybrid with lag 3 costs €52,227 $\pm$ 198, about 0.8\,\% more on average; none of the 10 seeds falls below the
+calibrated rule (best seed: €51,874). The production run, which is seed 42 of this variant, costs €52,409,
+1.1\,\% more than the calibrated rule. The lag-1 variant costs €52,543 $\pm$ 381 and is not below the rule with
+any seed either. The frozen hybrid costs €53,990--54,142. Passing the benchmark forecast through the
+residual procedure to choose a percentile gives €53,527, more than changing its weeks of cover.
+
+The zero-shot foundation models cost between €57,761 (Chronos-2 with covariates) and €61,271 (TiRex), that is,
+€5,533--9,044 more than the retrained hybrid and 11.5--18.2\,\% more than the calibrated rule. The covariates
+lower the cost of Chronos-2 by €2,397. The classical methods cost between €62,648 (Croston SBA) and €72,279
+(AutoETS). AutoETS ran without a seasonal component, because of a limitation of the library, and the TSB
+smoothing constants were not tuned; their costs describe these configurations rather than the best that each
+method can reach.
+
+Kumo costs €65,618 with a fixed head and €67,212 with a head retrained per batch, more than every other model
+except AutoETS, and it is below the calibrated rule in 1 of the 17 batches. The head was trained for 3 epochs
+fixed a priori and its training loss was still falling by 5--8\,\% in the last epoch, so this result holds for
+this configuration and not for Kumo in general.
+
+\begin{table}[t]
+  \centering
+  \caption{Cost (€) with the settings chosen on the 2022 validation. Hybrid: mean $\pm$ standard deviation
+  over 10 seeds. Columns 1--17, 1--13 (2023) and 14--17 (January--April 2024): batches. Diff.: relative to the calibrated rule. WAPE of the weekly mean forecast in weeks with
+  stock. $^\dagger$Feature tested after the January--April 2024 results were seen. $^\ddagger$Published
+  settings, for reference (not chosen on validation).}
+  \label{tab:results}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.3cm}lcrrrrr@{}}
+    \toprule
+    Model & Type & $p$ & 1--17 & 1--13 & 14--17 & Diff. & WAPE \\
+    \midrule
+    VN2 benchmark, 3 weeks of cover (calibrated) & rule & -- & 51,823 & 41,639 & 10,184 & -- & 0.584 \\
+    Hybrid, retrained, lag 3 & tabular & 0.65 & 52,227 $\pm$ 198 & 41,363 & 10,865 & +0.8\,\% & 0.563 \\
+    Hybrid, retrained, lag 1 & tabular & 0.65 & 52,543 $\pm$ 381 & 41,621 & 10,922 & +1.4\,\% & 0.551 \\
+    Hybrid, retrained, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 53,283 $\pm$ 415 & 41,766 & 11,518 & +2.8\,\% & 0.562 \\
+    VN2 benchmark + percentile & rule & 0.55 & 53,527 & 42,752 & 10,775 & +3.3\,\% & 0.584 \\
+    Hybrid, frozen, lag 1 & tabular & 0.65 & 53,990 $\pm$ 283 & 42,057 & 11,933 & +4.2\,\% & 0.561 \\
+    Hybrid, frozen, lag 3 & tabular & 0.65 & 54,142 $\pm$ 358 & 42,218 & 11,923 & +4.5\,\% & 0.576 \\
+    Hybrid, frozen, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 55,558 $\pm$ 476 & 42,918 & 12,639 & +7.2\,\% & 0.578 \\
+    Chronos-2 + covariates & zero-shot & 0.70 & 57,761 & 43,709 & 14,052 & +11.5\,\% & 0.544 \\
+    VN2 benchmark, 4 weeks of cover$^\ddagger$ & rule & -- & 57,870 & 46,003 & 11,868 & +11.7\,\% & 0.584 \\
+    Hybrid, retrained, published run$^\ddagger$ & tabular & 0.833 & 59,453 & 44,794 & 14,659 & +14.7\,\% & 0.560 \\
+    Chronos-2 & zero-shot & 0.70 & 60,158 & 46,698 & 13,460 & +16.1\,\% & 0.548 \\
+    TimesFM 2.5 & zero-shot & 0.75 & 61,251 & 48,066 & 13,185 & +18.2\,\% & 0.546 \\
+    TiRex & zero-shot & 0.70 & 61,271 & 47,217 & 14,054 & +18.2\,\% & 0.548 \\
+    Croston SBA & classical & 0.70 & 62,648 & 47,638 & 15,009 & +20.9\,\% & 0.600 \\
+    Seasonal naive & classical & 0.60 & 63,775 & 49,542 & 14,233 & +23.1\,\% & 0.742 \\
+    TSB & classical & 0.70 & 64,008 & 48,319 & 15,689 & +23.5\,\% & 0.610 \\
+    Kumo, fixed head & trained head & 0.75 & 65,618 & 50,379 & 15,239 & +26.6\,\% & 0.624 \\
+    Kumo, head retrained per batch & trained head & 0.75 & 67,212 & 49,978 & 17,234 & +29.7\,\% & 0.610 \\
+    AutoETS & classical & 0.70 & 72,279 & 52,857 & 19,422 & +39.5\,\% & 0.610 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{a_coste_por_modelo.pdf}
+  \caption{Cost over the 17 batches with the settings chosen on the 2022 validation. Error bars: standard
+  deviation over 10 seeds (hybrid).}
+  \label{fig:cost}
+\end{figure}
+
+\subsection{Forecast accuracy and cost}
+
+Figure~\ref{fig:accuracy} plots WAPE against cost. The zero-shot foundation models have the lowest WAPE of the
+comparison (0.544--0.548), followed by the hybrid variants (0.551--0.578); the weekly forecast of the
+benchmark rule has a WAPE of 0.584, the classical methods 0.600--0.742 and Kumo 0.610--0.624. The ordering by
+WAPE does not match the ordering by cost: the calibrated rule has the lowest cost with a higher WAPE than the
+hybrid and the zero-shot models. Within the hybrid, using sales up to $t-1$ lowers the WAPE from 0.563 to 0.551
+and changes the cost by +€316 $\pm$ 455 (lower in 3 of 10 seeds).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\textwidth]{c_wape_frente_a_coste.pdf}
+  \caption{WAPE of the weekly mean forecast against cost over the 17 batches, with the settings chosen on
+  validation.}
+  \label{fig:accuracy}
+\end{figure}
+
+\subsection{Decomposition of the hybrid}
+
+Table~\ref{tab:decomposition} separates the effects on the hybrid, each measured by pairing runs with the same
+seed. The percentile is the largest effect, with all seeds, and it is larger for the frozen model
+($-$€13,080 $\pm$ 1,187 with lag 3) than for the retrained one. Retraining lowers the cost by €1,914 $\pm$ 335 at
+the validated percentile and by €6,362 $\pm$ 1,165 at 0.833, with all seeds in both cases: at 0.833 the frozen
+model accumulates more stock, which retraining partly corrects. The lag is within the seed noise at both
+percentiles.
+
+The ``weeks since the seasonal peak'' feature was tested after the January--April 2024 results had been seen.
+With the full protocol it leads to $p = 0.70$ on validation (0.65 without it) and raises the cost by
+€1,056 $\pm$ 415, with all 10 seeds, and by €653 $\pm$ 432 in January--April 2024. At equal percentile its
+effect is small: $-$€136 $\pm$ 189 at 0.65 (lower in 8 of 10 seeds) and $-$€617 $\pm$ 534 at 0.833.
+
+\begin{table}[t]
+  \centering
+  \caption{Effects on the hybrid, batches 1--17 (€). Paired by seed: mean $\pm$ standard deviation of the
+  difference over 10 seeds; last column: seeds in which the change lowers the cost (lag 3 / lag 1). All runs trained in the
+  container. $^\dagger$Feature tested after the January--April 2024 results were seen.}
+  \label{tab:decomposition}
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.2cm}rrc@{}}
+    \toprule
+    Change & Lag 3 & Lag 1 & Seeds lower \\
+    \midrule
+    Percentile 0.833 $\to$ 0.65, retrained & $-$8,632 $\pm$ 608 & $-$8,945 $\pm$ 858 & 10 / 10 \\
+    Percentile 0.833 $\to$ 0.65, frozen & $-$13,080 $\pm$ 1,187 & $-$13,013 $\pm$ 1,061 & 10 / 10 \\
+    Retraining vs.\ frozen, $p = 0.65$ & $-$1,914 $\pm$ 335 & $-$1,447 $\pm$ 319 & 10 / 10 \\
+    Retraining vs.\ frozen, $p = 0.833$ & $-$6,362 $\pm$ 1,165 & $-$5,515 $\pm$ 691 & 10 / 10 \\
+    Lag 3 $\to$ 1, retrained, $p = 0.65$ & \multicolumn{2}{c}{+316 $\pm$ 455} & 3 \\
+    Lag 3 $\to$ 1, retrained, $p = 0.833$ & \multicolumn{2}{c}{+629 $\pm$ 900} & 3 \\
+    Weeks since peak$^\dagger$, full protocol ($p$ 0.70 vs.\ 0.65) & +1,056 $\pm$ 415 & -- & 0 \\
+    Weeks since peak$^\dagger$, same $p = 0.65$ & $-$136 $\pm$ 189 & -- & 8 \\
+    Weeks since peak$^\dagger$, same $p = 0.833$ & $-$617 $\pm$ 534 & -- & 10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Cost by period}
+
+The difference between the retrained hybrid and the calibrated rule changes sign between periods
+(Figure~\ref{fig:period}). In 2023 (batches 1--13) the hybrid costs €276 $\pm$ 157 less than the rule, with all
+10 seeds; in January--April 2024 (batches 14--17) it costs €681 $\pm$ 138 more, with all 10 seeds. Batch by
+batch, the seed mean of the hybrid is below the rule in 7 of the 17 batches. The best zero-shot model
+(Chronos-2 with covariates) costs more than the rule in both periods: €43,709 against €41,639 in 2023 and
+€14,052 against €10,184 in January--April 2024.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.85\textwidth]{d_diferencia_por_lote.pdf}
+  \caption{Cost difference per batch with respect to the calibrated rule: retrained hybrid with lag 3 (mean
+  and range over 10 seeds) and Chronos-2 with covariates.}
+  \label{fig:period}
+\end{figure}
+
+\subsection{From the published run to the production run}
+
+Figure~\ref{fig:production} links the published run of the production system to the run deployed after this
+comparison. The published run ($p = 0.833$, initial version trained on macOS and later versions on Linux) cost
+€59,453. Training every version in the container, with the promotions decided by the pipeline's own monitoring
+and duels, gives €60,703 (+€1,250); of this change, +€623 is the platform alone, measured with the published
+promotion schedule (€60,076). Changing the percentile to 0.65 lowers the cost by €8,294, to €52,409, which is
+seed 42 of the retrained lag-3 hybrid and the run now deployed, with 8 promotions. It is €586 (1.1\,\%) above
+the calibrated rule.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\textwidth]{f_cascada_produccion.pdf}
+  \caption{From the published run to the production run: cost over the 17 batches after each change, and the
+  calibrated rule for reference. The vertical axis starts at €45,000.}
+  \label{fig:production}
+\end{figure}
 
 \section{Discussion}
 \label{sec:discussion}

@@ -12,7 +12,7 @@ MLOps system for weekly replenishment (599 series).
 ## Key results
 
 **Question: retrained tabular ML or time-series foundation models?** Same simulator, same information at
-order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
+order time and the same 16 batches of 4 weeks and one of 3 (67 order weeks, January 2023 – April 2024):
 
 - **The target percentile weighs more than the gap between models.** Choosing the target percentile on the 2022 validation
   (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model. For
@@ -166,8 +166,8 @@ Everything runs with Docker Compose on an 8 GB laptop (Docker Desktop with 6 GB)
   features; XGBoost (Tweedie) forecasts the weekly mean of each series; a quantile XGBoost forecasts the target
   level, the **0.65 percentile** of 3-week demand (`QUANTILE_ALPHA` in `src/retail/config.py`). Row features
   use data up to *t−3* (`tests/test_features.py`).
-- **Simulated production**: the model is trained on data up to 26-12-2022; the rest arrives as 17 batches of
-  4 weeks, one Airflow run each (`vn2_ingesta`, catchup).
+- **Simulated production**: the model is trained on data up to 26-12-2022; the rest arrives as 16 batches of
+  4 weeks and one of 3 (67 order weeks), one Airflow run each (`vn2_ingesta`, catchup).
 - **Monitoring** per batch: WAPE of `@champion` and of a never-retrained copy (`@frozen`), Evidently drift
   (Jensen-Shannon distance on 5 features), data-quality checks and simulated order costs, in Postgres and
   Grafana. Retraining is triggered if WAPE exceeds the reference by 10 % or if at least 30 % of the features
