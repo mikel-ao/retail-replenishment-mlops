@@ -39,39 +39,41 @@ TYPES = {
     "cabeza": ("preentrenado con cabeza entrenada", "Pretrained, trained head", "#D55E00", "^"),
 }
 
-# Nombre interno (sin el percentil) → (modelo, empresa u origen, tipo, etiqueta en inglés)
+# Nombre interno (sin el percentil) → (modelo, empresa u origen, tipo, etiqueta en inglés). Los clásicos llevan
+# la referencia del método, no la del software (statsforecast, de Nixtla); el híbrido es el de este trabajo,
+# que se indica una vez en el pie de cada figura.
 MODELS = {
     "benchmark (3 semanas)": ("benchmark calibrado (3 semanas de cobertura)", "SupChains (VN2)", "regla",
-                              "VN2 benchmark, 3-week cover (SupChains)"),
+                              "VN2 benchmark · 3-week cover (SupChains)"),
     "benchmark + percentil": ("benchmark + percentil", "SupChains (VN2)", "regla",
                               "VN2 benchmark + quantile (SupChains)"),
     "benchmark": ("benchmark publicado (4 semanas de cobertura)", "SupChains (VN2)", "regla",
-                  "VN2 benchmark, 4-week cover (SupChains)"),
+                  "VN2 benchmark · 4-week cover (SupChains)"),
     "benchmark (t-3)": ("benchmark publicado con información hasta t-3", "SupChains (VN2)", "regla",
-                        "VN2 benchmark, data to t-3 (SupChains)"),
-    "croston_sba": ("Croston SBA", "Nixtla (statsforecast)", "clasico", "Croston SBA (Nixtla)"),
-    "tsb": ("TSB", "Nixtla (statsforecast)", "clasico", "TSB (Nixtla)"),
-    "ets": ("ETS (AutoETS)", "Nixtla (statsforecast)", "clasico", "AutoETS (Nixtla)"),
-    "seasonal_naive": ("estacional ingenua", "Nixtla (statsforecast)", "clasico", "Seasonal naive (Nixtla)"),
+                        "VN2 benchmark · data to t-3 (SupChains)"),
+    "croston_sba": ("Croston SBA", "Syntetos & Boylan (2005)", "clasico", "Croston SBA (Syntetos & Boylan, 2005)"),
+    "tsb": ("TSB", "Teunter et al. (2011)", "clasico", "TSB (Teunter et al., 2011)"),
+    "ets": ("AutoETS", "Hyndman et al. (2002)", "clasico", "AutoETS (Hyndman et al., 2002)"),
+    "seasonal_naive": ("estacional ingenua", "", "clasico", "Seasonal naive"),
     "chronos2": ("Chronos-2", "Amazon", "zeroshot", "Chronos-2 (Amazon)"),
     "chronos2_cov": ("Chronos-2 con covariables", "Amazon", "zeroshot", "Chronos-2 + covariates (Amazon)"),
     "tirex": ("TiRex", "NXAI", "zeroshot", "TiRex (NXAI)"),
     "timesfm25": ("TimesFM 2.5", "Google", "zeroshot", "TimesFM 2.5 (Google)"),
-    "kumo congelado": ("Kumo (cabeza fija)", "NVIDIA", "cabeza", "Kumo, fixed head (NVIDIA)"),
-    "kumo sistema": ("Kumo (cabeza reentrenada por lote)", "NVIDIA", "cabeza",
-                     "Kumo, head retrained per batch (NVIDIA)"),
+    "kumo congelado": ("Kumo (cabeza fija)", "NVIDIA", "cabeza", "Kumo · fixed head (NVIDIA)"),
+    "kumo sistema": ("Kumo (cabeza reentrenada por lote)", "NVIDIA", "cabeza", "Kumo · retrained head (NVIDIA)"),
 }
-for lag, extra, en in (("retardo 3", "", ", lag 3"), ("retardo 1", "", ", lag 1"),
-                       ("retardo 3, pico", ", semanas desde el pico", ", lag 3, weeks since peak")):
+for lag, extra, en in (("retardo 3", "", " · lag 3"), ("retardo 1", "", " · lag 1"),
+                       ("retardo 3, pico", ", semanas desde el pico", " · lag 3 · weeks since peak")):
     lag_es = "retardo 3" if "pico" in lag else lag
     MODELS[f"sistema ({lag})"] = (f"híbrido (reentreno por lote), {lag_es}{extra}", "este trabajo", "tabular",
-                                  f"Hybrid, retrained per batch{en} (this work)")
+                                  f"Hybrid · retrained{en}")
     MODELS[f"congelado ({lag})"] = (f"híbrido (sin reentreno), {lag_es}{extra}", "este trabajo", "tabular",
-                                    f"Hybrid, no retraining{en} (this work)")
+                                    f"Hybrid · no retraining{en}")
 MODELS["sistema (publicado)"] = ("híbrido (reentreno por lote), publicado", "este trabajo", "tabular",
-                                 "Hybrid, retrained per batch, published (this work)")
+                                 "Hybrid · retrained · published")
 MODELS["congelado (publicado)"] = ("híbrido (sin reentreno), publicado", "este trabajo", "tabular",
-                                   "Hybrid, no retraining, published (this work)")
+                                   "Hybrid · no retraining · published")
+HYBRID_NOTE = "Hybrid = Prophet + XGBoost model of this work."
 
 BEST_HYBRID = "sistema (retardo 3) (p validación)"
 CALIBRATED = "benchmark (3 semanas)"
@@ -186,12 +188,22 @@ def type_legend(ax, types, **kw) -> None:
 
 
 def save(fig, name: str) -> list[Path]:
+    """PNG con título (README) y PDF sin título (LaTeX: el título va en el pie de la figura)."""
     IMG.mkdir(parents=True, exist_ok=True)
     paths = [IMG / f"{name}.pdf", IMG / f"{name}.png"]
-    fig.savefig(paths[0])
     fig.savefig(paths[1], dpi=200)
+    for ax in fig.axes:
+        if ax.get_title(loc="left").startswith("("):
+            ax.set_title("", loc="left")
+    if fig._suptitle is not None:
+        fig._suptitle.set_text("")
+    fig.savefig(paths[0])
     plt.close(fig)
     return paths
+
+
+def footnote(ax, text: str, y: float) -> None:
+    ax.text(0, y, text, transform=ax.transAxes, fontsize=7, color="#666666", ha="left", va="top")
 
 
 def label(row) -> str:
@@ -199,35 +211,33 @@ def label(row) -> str:
 
 
 def fig_a(tab: pd.DataFrame) -> list[Path]:
-    """(a) Coste en los 17 lotes con el percentil de validación de cada modelo."""
+    """(a) Coste en los 17 lotes con el percentil de validación de cada modelo (puntos con barras de error)."""
     d = tab[(tab["percentil_criterio"] == "validación 2022") | (tab["_id"] == CALIBRATED)]
     d = d.sort_values("coste_lotes_1_17", ascending=False)
     bench = tab.set_index("_id").loc[CALIBRATED, "coste_lotes_1_17"]
-    fig, ax = plt.subplots(figsize=(6.5, 5.2))
+    fig, ax = plt.subplots(figsize=(6.5, 5.0))
     y = np.arange(len(d))
-    colors = [TYPES[t][2] for t in d["_tipo"]]
-    ax.barh(y, d["coste_lotes_1_17"], height=0.68, color=colors, edgecolor="white", linewidth=1)
-    err = d["coste_sd_semillas"].fillna(0)
-    ax.errorbar(d["coste_lotes_1_17"], y, xerr=np.where(err > 0, err, np.nan), fmt="none", ecolor="#191919",
-                elinewidth=1, capsize=2.5)
     for yi, (_, r) in zip(y, d.iterrows(), strict=True):
-        txt = f"{r['coste_lotes_1_17']:,.0f}"
-        if r["n_semillas"] > 1:
-            txt += f" ± {r['coste_sd_semillas']:,.0f}"
-        ax.text(r["coste_lotes_1_17"] + (r["coste_sd_semillas"] if r["n_semillas"] > 1 else 0) + 500, yi, txt,
-                va="center", fontsize=7, color="#444444")
+        col, mk = TYPES[r["_tipo"]][2], TYPES[r["_tipo"]][3]
+        sd = r["coste_sd_semillas"] if r["n_semillas"] > 1 else 0
+        if sd:
+            ax.errorbar(r["coste_lotes_1_17"], yi, xerr=sd, fmt="none", ecolor="#191919", elinewidth=1, capsize=3)
+        ax.plot(r["coste_lotes_1_17"], yi, marker=mk, color=col, markersize=7.5, markeredgecolor="white",
+                markeredgewidth=0.8, linestyle="")
+        txt = f"{r['coste_lotes_1_17']:,.0f}" + (f" ± {sd:,.0f}" if sd else "")
+        ax.annotate(txt, (r["coste_lotes_1_17"] + sd, yi), xytext=(7, 0), textcoords="offset points",
+                    va="center", fontsize=7, color="#444444")
     ax.axvline(bench, color="#191919", linewidth=1, linestyle="--")
     ax.text(bench, -0.75, f" calibrated benchmark €{bench:,.0f}", fontsize=7, va="top", ha="left")
     ax.set_ylim(-1.2, len(d) - 0.4)
     ax.set_yticks(y, [label(r) for _, r in d.iterrows()])
-    ax.set_xlim(40000, d["coste_lotes_1_17"].max() * 1.09)
+    ax.set_xlim(49000, d["coste_lotes_1_17"].max() * 1.07)
     ax.xaxis.set_major_formatter(euros)
     ax.grid(axis="y", visible=False)
     ax.set_xlabel("Total cost, 17 batches (Jan 2023 – Apr 2024)")
     ax.set_title("(a) Cost with the percentile chosen on 2022 validation")
     type_legend(ax, set(d["_tipo"]), loc="upper right", fontsize=7.5)
-    ax.text(0, -0.1, "Error bars: ±1 s.d. over 10 seeds (seeded models only). Axis starts at €40k.",
-            transform=ax.transAxes, fontsize=7, color="#666666", ha="left", va="top")
+    footnote(ax, "Error bars: ±1 s.d. over 10 seeds (seeded models only). " + HYBRID_NOTE, -0.1)
     return save(fig, "a_coste_por_modelo")
 
 
@@ -269,6 +279,7 @@ def fig_b(tab: pd.DataFrame) -> list[Path]:
     leg = ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.1), fontsize=7.5)
     ax.add_artist(leg)
     type_legend(ax, set(d["tipo"]), loc="upper left", bbox_to_anchor=(0.48, -0.1), fontsize=7.5, ncol=2)
+    footnote(ax, HYBRID_NOTE + " Hybrid with seeds: mean of 10.", -0.29)
     return save(fig, "b_politica_frente_a_modelo")
 
 
@@ -283,26 +294,30 @@ def fig_c(tab: pd.DataFrame) -> list[Path]:
                         fmt="none", ecolor=col, elinewidth=1, capsize=2)
         ax.plot(r["wape"], r["coste_lotes_1_17"], marker=mk, color=col, markersize=7, markeredgecolor="white",
                 markeredgewidth=0.8, linestyle="")
-    short = {"benchmark (3 semanas)": ("VN2 benchmark, 3 wk", (6, -10)),
+    short = {"benchmark (3 semanas)": ("VN2 benchmark · 3-week cover", (7, -2)),
              "benchmark + percentil": ("VN2 benchmark + quantile", (6, 2)),
-             "sistema (retardo 3)": ("Hybrid variants", (-8, 10)),
-             "chronos2_cov": ("Chronos-2 + cov.", (6, -3)), "chronos2": ("Chronos-2", (6, -3)),
+             "sistema (retardo 3)": ("Hybrid · retrained · lag 3", (0, -13)),
+             "sistema (retardo 1)": ("Hybrid · retrained · lag 1", (-8, 0)),
+             "chronos2_cov": ("Chronos-2 + covariates", (6, -3)), "chronos2": ("Chronos-2", (6, -3)),
              "timesfm25": ("TimesFM 2.5", (-6, 6)), "tirex": ("TiRex", (6, -6)),
-             "croston_sba": ("Croston SBA", (6, -3)), "tsb": ("TSB", (6, -3)), "ets": ("AutoETS", (6, -3)),
-             "seasonal_naive": ("Seasonal naive", (-6, 5)), "kumo congelado": ("Kumo, fixed head", (6, -3)),
-             "kumo sistema": ("Kumo, retrained head", (6, -3))}
+             "croston_sba": ("Croston SBA (Syntetos & Boylan, 2005)", (6, -3)),
+             "tsb": ("TSB (Teunter et al., 2011)", (6, -3)), "ets": ("AutoETS (Hyndman et al., 2002)", (6, -3)),
+             "seasonal_naive": ("Seasonal naive", (-6, 5)), "kumo congelado": ("Kumo · fixed head", (6, -3)),
+             "kumo sistema": ("Kumo · retrained head", (6, -3))}
     for _, r in d.iterrows():
         if r["_base"] in short:
             txt, off = short[r["_base"]]
             ax.annotate(txt, (r["wape"], r["coste_lotes_1_17"]), xytext=off, textcoords="offset points",
-                        fontsize=7, color="#444444", ha="right" if off[0] < 0 else "left", va="center")
+                        fontsize=7, color="#444444", va="center",
+                        ha="right" if off[0] < 0 else "left" if off[0] > 0 else "center")
+    ax.set_ylim(50000, None)
     ax.yaxis.set_major_formatter(euros)
     ax.set_xlabel("WAPE of the weekly mean forecast (lower is better)")
     ax.set_ylabel("Total cost, 17 batches")
     ax.set_title("(c) Forecast accuracy does not decide the cost")
-    type_legend(ax, set(d["_tipo"]), loc="upper left", fontsize=7.5)
-    ax.text(0, -0.13, "Percentile chosen on 2022 validation. Error bars: ±1 s.d. over 10 seeds.",
-            transform=ax.transAxes, fontsize=7, color="#666666", va="top")
+    type_legend(ax, set(d["_tipo"]), loc="lower right", fontsize=7.5)
+    footnote(ax, "Percentile chosen on 2022 validation. Error bars: ±1 s.d. over 10 seeds. Unlabelled blue points: "
+             "other hybrid variants.\n" + HYBRID_NOTE, -0.13)
     return save(fig, "c_wape_frente_a_coste")
 
 
@@ -314,8 +329,7 @@ def fig_d(ns: dict, tab: pd.DataFrame) -> list[Path]:
     zs = tab[(tab["_tipo"] == "zeroshot") & (tab["percentil_criterio"] == "validación 2022")]
     best_zs = zs.sort_values("coste_lotes_1_17").iloc[0]
     series = {}
-    for _id, src in ((best_zs["_id"], ns["pt_res"]), ("kumo congelado (p validación)", ns["kumo_res"])):
-        series[_id] = src[src["model"] == _id].set_index("batch")["cost"] - bench
+    series[best_zs["_id"]] = ns["pt_res"][ns["pt_res"]["model"] == best_zs["_id"]].set_index("batch")["cost"] - bench
     fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.4), sharey=True, gridspec_kw={"width_ratios": [13, 4.6],
                                                                                 "wspace": 0.06})
     periods = ((1, 13, "2023 (batches 1–13)"), (14, 17, "Jan–Apr 2024 (batches 14–17)"))
@@ -324,12 +338,11 @@ def fig_d(ns: dict, tab: pd.DataFrame) -> list[Path]:
         h = hy.loc[lo:hi]
         ax.fill_between(b, h.min(axis=1), h.max(axis=1), color=TYPES["tabular"][2], alpha=0.18, linewidth=0)
         ax.plot(b, h.mean(axis=1), color=TYPES["tabular"][2], marker="o", markersize=4.5, linewidth=2,
-                label="Hybrid, retrained per batch, lag 3 (this work): mean and range of 10 seeds")
+                label="Hybrid · retrained · lag 3: mean and range of 10 seeds")
         for _id, s in series.items():
-            tipo = "zeroshot" if _id == best_zs["_id"] else "cabeza"
             base = split_name(_id)[0]
-            ax.plot(b, s.loc[lo:hi], color=TYPES[tipo][2], marker=TYPES[tipo][3], markersize=4.5, linewidth=2,
-                    label=MODELS[base][3] + (" — best zero-shot model" if tipo == "zeroshot" else ""))
+            ax.plot(b, s.loc[lo:hi], color=TYPES["zeroshot"][2], marker=TYPES["zeroshot"][3], markersize=4.5,
+                    linewidth=2, label=MODELS[base][3] + " — lowest-cost zero-shot model over the 17 batches")
         ax.axhline(0, color="#191919", linewidth=1, linestyle="--")
         ax.set_xticks(b)
         ax.set_title(title, fontsize=8.5, fontweight="normal")
@@ -342,7 +355,9 @@ def fig_d(ns: dict, tab: pd.DataFrame) -> list[Path]:
     fig.suptitle("(d) Cost difference per batch vs the calibrated VN2 benchmark", x=0.125, ha="left",
                  fontsize=9.5, fontweight="bold", y=1.0)
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.11, -0.2), fontsize=7.3, ncol=1)
+    fig.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.11, -0.16), fontsize=7.3, ncol=1)
+    fig.text(0.125, -0.19, HYBRID_NOTE + " Percentile chosen on 2022 validation.", fontsize=7, color="#666666",
+             va="top")
     return save(fig, "d_diferencia_por_lote")
 
 
@@ -359,11 +374,11 @@ def fig_e(ns: dict) -> list[Path]:
     col_h, col_b = TYPES["tabular"][2], TYPES["regla"][2]
     ax.fill_between(g.mean().index, g.min(), g.max(), color=col_h, alpha=0.18, linewidth=0)
     ax.plot(g.mean().index, g.mean(), color=col_h, marker="o", markersize=4.5, linewidth=2,
-            label="Hybrid, lag 3 (this work): mean and range of 10 seeds")
+            label="Hybrid · lag 3: mean and range of 10 seeds")
     ax.plot(bv.index, bv.values, color=col_b, marker="s", markersize=4.5, linewidth=2,
             label="VN2 benchmark + quantile (SupChains)")
     ax.axhline(cov3, color=col_b, linewidth=1, linestyle=":",
-               label=f"VN2 benchmark, {ns['cov_star']}-week cover, no percentile (SupChains)")
+               label=f"VN2 benchmark · {ns['cov_star']}-week cover, no percentile (SupChains)")
     for p, y, txt in ((p_h, g.mean().loc[p_h], f"chosen p={p_h:.2f}"),
                            (p_b, bv.loc[p_b], f"chosen p={p_b:.2f}")):
         ax.plot(p, y, marker="o", markersize=11, markerfacecolor="none", markeredgecolor="#191919",
@@ -377,6 +392,7 @@ def fig_e(ns: dict) -> list[Path]:
     ax.set_ylabel("Cost, 12 validation weeks (Oct–Dec 2022)")
     ax.set_title("(e) Choosing the percentile on 2022 validation")
     ax.legend(loc="upper left", fontsize=7.3)
+    footnote(ax, HYBRID_NOTE + " 12 order weeks, 10 Oct – 26 Dec 2022.", -0.17)
     return save(fig, "e_validacion_percentil")
 
 
@@ -391,7 +407,7 @@ def fig_f(ns: dict, tab: pd.DataFrame) -> list[Path]:
     assert round(production, 2) == round(new_seed42, 2), (production, new_seed42)
     bench = tab.set_index("_id").loc[CALIBRATED, "coste_lotes_1_17"]
     steps = [("Published\n(p 0.833)", published, "total"),
-             ("All trained in\nLinux container,\nown promotions", linux83 - published, "delta"),
+             ("Single environment\n(Linux container),\nown promotions", linux83 - published, "delta"),
              ("Percentile\n0.833 → 0.65\n(2022 validation)", new_seed42 - linux83, "delta"),
              ("New production\n(p 0.65)", production, "total"),
              ("Calibrated VN2\nbenchmark", bench, "ref")]
@@ -414,7 +430,7 @@ def fig_f(ns: dict, tab: pd.DataFrame) -> list[Path]:
                 ax.plot([i - 1 + 0.3, i - 0.3], [level, level], color="#888888", linewidth=0.8)
             level = v
     gap = production - bench
-    ax.text(4, bench + 1300, f"€{gap:,.0f} ({100 * gap / bench:.1f}%) cheaper\nthan new production", ha="center",
+    ax.text(4, bench + 1500, f"€{gap:,.0f} ({100 * gap / bench:.1f}%) cheaper\nthan new production", ha="center",
             va="bottom", fontsize=7, color="#444444")
     ax.set_xticks(range(len(steps)), [s[0] for s in steps], fontsize=7.5)
     ax.set_ylim(45000, published * 1.05)
@@ -422,9 +438,9 @@ def fig_f(ns: dict, tab: pd.DataFrame) -> list[Path]:
     ax.grid(axis="x", visible=False)
     ax.set_ylabel("Total cost, 17 batches")
     ax.set_title("(f) From the published run to the new production run")
-    ax.text(0, -0.28, "Hybrid retrained per batch, lag 3, seed 42 (production seed). Hatched: cost increase. "
-            "Axis starts at €45k.",
-            transform=ax.transAxes, fontsize=7, color="#666666", va="top")
+    footnote(ax, "Hybrid · retrained · lag 3, seed 42 (production seed). Hatched: cost increase. Axis starts at "
+             "€45k.\n" + HYBRID_NOTE,
+             -0.28)
     return save(fig, "f_cascada_produccion")
 
 

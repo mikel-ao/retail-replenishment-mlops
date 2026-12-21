@@ -752,6 +752,19 @@ pd.DataFrame(seed_vs).T
 # el híbrido: pedir menos de lo que «toca» por un ratio crítico de una sola semana.
 
 # %% [markdown]
+# ### 9.1 La validación acierta en la dirección, pero subestima la magnitud
+#
+# ![Coste de validación frente al percentil](../docs/img/comparativa/e_validacion_percentil.png)
+#
+# Figura (e) de `experiments/figuras_comparativa.py`. **En la validación de 2022 la curva del híbrido es casi
+# plana**: con retardo 3, de 10.612 € con 0,65 a 11.089 € con 0,833 (media de 10 semillas), unos **~480 € en 12
+# semanas** (~460 € con retardo 1). **En los 17 lotes el mismo cambio vale ~8.600 €** (8.632 € con retardo 3 y
+# 8.945 € con retardo 1, §10): unos 130 € por semana frente a 40 € por semana en la validación. La validación
+# elige un percentil por debajo de 0,833, que es la dirección correcta, pero subestima la magnitud del efecto.
+# Una explicación plausible, no comprobada aquí: octubre-diciembre es una subida de demanda, en la que el stock
+# que sobra se vende pronto, y en los lotes pesan más las bajadas tras la temporada alta (enero-abril de 2024).
+
+# %% [markdown]
 # ## 10. Descomposición completa del híbrido: percentil, retardo y reentrenamiento
 #
 # Todo entrenado en Linux con 10 semillas; cada efecto se mide emparejando semillas (misma semilla en

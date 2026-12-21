@@ -56,18 +56,22 @@ Todo corre con Docker Compose en un portátil de 8 GB (Docker Desktop con 6 GB).
   estacionalidad anual. Sus componentes entran como variables en XGBoost.
 - **XGBoost (Tweedie)** prevé la demanda media semanal de cada serie con retardos, medias móviles, la
   proporción de semanas sin ventas o sin stock y la jerarquía de producto y tienda.
-- **XGBoost cuantílico** prevé el percentil 0,83 de la demanda de las próximas 3 semanas. Ese percentil es el
-  **ratio crítico** de la política de pedidos: 1 / (1 + 0,2) ≈ 0,83 equilibra el coste de perder una venta
-  con el de guardar una unidad.
+- **XGBoost cuantílico** prevé el percentil **0,65** de la demanda de las próximas 3 semanas
+  (`QUANTILE_ALPHA` en `src/retail/config.py`). El ratio crítico de manual, 1 / (1 + 0,2) ≈ 0,83, supone que
+  una unidad sobrante paga almacenaje una sola semana; en VN2 se queda de media unas 2 semanas en la
+  estantería, así que el percentil se eligió por coste en la validación de 2022 (ver
+  [comparativa](#comparativa-de-modelos)).
 
-**Pedido = nivel objetivo (percentil 0,83 a 3 semanas) − stock en tienda − stock en camino**, sin bajar de 0.
+**Pedido = nivel objetivo (percentil 0,65 a 3 semanas) − stock en tienda − stock en camino**, sin bajar de 0.
 
 Dos decisiones de diseño importantes:
 
 - **Demanda censurada.** Cuando una tienda se queda sin stock, sus ventas no son su demanda. Esas semanas se
   excluyen del objetivo y de las métricas, en lugar de tratarlas como demanda cero.
-- **Sin fuga de información.** El pedido se hace dos semanas antes de que llegue, así que todas las variables
-  usan datos de hace 3 semanas o más. Hay un test que lo comprueba (`tests/test_features.py`).
+- **Sin fuga de información.** Todas las variables por fila usan datos de hace 3 semanas o más, y hay un test
+  que lo comprueba (`tests/test_features.py`). Es una elección conservadora: las reglas de VN2 permiten usar
+  las ventas hasta la semana anterior (retardo 1), y eso no sería fuga de información. Se probó en la
+  comparativa y no mejora el coste.
 
 ---
 
@@ -94,20 +98,42 @@ En cada lote:
 
 ## Resultados
 
-Ejecución completa de los 17 lotes en Airflow:
+Ejecución completa de los 17 lotes en Airflow con el percentil 0,65, todo dentro del contenedor (Linux aarch64,
+xgboost 3.2.0). La ejecución publicada anterior, con el percentil 0,833, está archivada en
+[`docs/export/v1_p0833/`](docs/export/v1_p0833/).
 
-| | Sistema (con reentrenamiento) | Modelo congelado |
-|---|---|---|
-| WAPE | **0,560** | 0,580 |
-| Lotes en que es mejor | 15 de 17 | — |
-| Promociones de modelo | 9 | — |
+| Coste (€) | Sistema (con reentrenamiento) | Modelo congelado | Benchmark de VN2 (4 semanas) | Benchmark calibrado (3 semanas) |
+|---|---:|---:|---:|---:|
+| 17 lotes | **52.409** | 54.642 | 57.870 | 51.823 |
+| Lotes 1–13 (2023) | 41.530 | 42.519 | 46.003 | 41.639 |
+| Lotes 14–17 (enero–abril de 2024) | 10.879 | 12.123 | 11.868 | 10.184 |
 
-En costes de reposición, el sistema ahorra **2.550 €** frente al modelo congelado (59.453 € frente a 62.003 €).
-Frente al **benchmark oficial de VN2** (media móvil de 13 semanas con factor estacional), el sistema es
-1.209 € más barato hasta diciembre de 2023, pero pierde 2.792 € entre enero y abril de 2024 por **exceso de
-stock tras la temporada alta**, y en el total el benchmark resulta **un 2,7 % más barato** (57.870 €). Las
-alarmas vigilan el error y la deriva, no el coste, así que no lo detectan. El análisis con SHAP confirma la causa
-(ver [explicabilidad](#explicabilidad-shap)) y el [trabajo futuro](#trabajo-futuro) propone cómo corregirla.
+- **Sistema frente a congelado**: 2.233 € menos y mejor WAPE (0,562 frente a 0,580; mejor en 14 de 17 lotes,
+  y en los otros 2 sirve el mismo modelo). Hubo **8 promociones** de modelo (9 en la ejecución publicada: la
+  del lote 1 ahora no mejora el 1 % exigido).
+- **Frente al benchmark oficial de VN2** (media móvil de 13 semanas con factor estacional y 4 semanas de
+  cobertura), el sistema es 5.461 € más barato, también en enero–abril de 2024.
+- **Frente al benchmark calibrado** (el mismo benchmark con sus semanas de cobertura elegidas en la validación
+  de 2022, 3 en lugar de 4), el sistema pierde: un **1,1 %** (586 €) esta ejecución de producción (semilla
+  42) y un **~0,8 %** (404 €) la media de 10 semillas de la comparativa (52.227 ± 198 €). Gana en 2023 y
+  pierde en enero–abril de 2024.
+
+Lo que se aprendió al pasar de la ejecución publicada (59.453 €) a esta:
+
+- **El percentil es lo que más pesa.** Pasar de 0,833 al 0,65 de la validación baja el coste del híbrido unos
+  **8.600 €** (10 semillas), mucho más que cualquier cambio de modelo.
+- **La ejecución publicada mezclaba entornos**: la versión 1 se entrenó en el Mac (xgboost 3.4.2) y las
+  demás en el contenedor de Airflow (Linux, xgboost 3.2.0). Con el mismo código, los mismos datos y la misma
+  semilla, la plataforma movía el coste del sistema en miles de euros (de 56.975 € todo en el Mac a 60.076 €
+  todo en Linux, con 0,833). Ahora todo se entrena en el contenedor y la imagen fija xgboost 3.2.0.
+- **Reentrenar aporta 1.450–1.900 €** frente al modelo congelado con el percentil de validación (según el
+  retardo; mejora con las 10 semillas).
+- **Usar las ventas hasta la semana anterior (retardo 1)** es legítimo, pero no mejora: +316 ± 455 € con el
+  percentil de validación, dentro del ruido entre semillas.
+
+Las alarmas vigilan el error y la deriva, no el coste. El exceso de stock de enero de 2024 de la ejecución
+publicada, que explica el [análisis con SHAP](#explicabilidad-shap), lo resolvía casi todo el percentil:
+en los lotes 14-17 el coste baja de 14.659 € a 10.879 €.
 
 ---
 
@@ -116,6 +142,7 @@ alarmas vigilan el error y la deriva, no el coste, así que no lo detectan. El a
 `notebooks/04_shap.ipynb` explica los dos XGBoost con SHAP (TreeSHAP exacto, contrastado con el de XGBoost).
 El análisis global usa el champion inicial sobre los 17 lotes, que nunca vio; el de enero de 2024, el
 champion que estaba en producción entonces (v9), para no explicar enero con un modelo que ya lo había visto.
+Corresponde a la ejecución publicada (percentil 0,833, `docs/export/v1_p0833/`).
 
 ![Peso de cada familia de variables](docs/img/shap_familias.png)
 
@@ -141,8 +168,8 @@ champion que estaba en producción entonces (v9), para no explicar enero con un 
 `notebooks/05_comparativa_modelos.ipynb` ([cuaderno 05](notebooks/05_comparativa_modelos.ipynb)) compara el
 híbrido con otros modelos de previsión usando el mismo simulador, la misma política de pedidos y los mismos 17
 lotes: el benchmark de VN2, modelos clásicos de demanda intermitente (Croston SBA, TSB, ETS y estacional
-ingenua, con statsforecast), modelos preentrenados zero-shot (Chronos-2, TiRex y TimesFM 2.5) y Kumo Forecast
-(encoder preentrenado congelado con una cabeza entrenada con VN2).
+ingenua; implementados con el paquete statsforecast, de Nixtla), modelos preentrenados zero-shot (Chronos-2,
+TiRex y TimesFM 2.5) y Kumo Forecast (encoder preentrenado congelado con una cabeza entrenada con VN2).
 
 **Protocolo**
 
@@ -173,7 +200,7 @@ Resumen (coste en euros; con semillas, media ± desviación de 10; tabla complet
 | Chronos-2 | Amazon | preentrenado zero-shot | 0,70 | 60.158 | 46.698 | 13.460 | 0,548 |
 | TimesFM 2.5 | Google | preentrenado zero-shot | 0,75 | 61.251 | 48.066 | 13.185 | 0,546 |
 | TiRex | NXAI | preentrenado zero-shot | 0,70 | 61.271 | 47.217 | 14.054 | 0,548 |
-| Croston SBA | Nixtla (statsforecast) | clásico | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
+| Croston SBA | Syntetos & Boylan (2005) | clásico | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
 | Kumo (cabeza fija) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 65.618 | 50.379 | 15.239 | 0,624 |
 | Kumo (cabeza reentrenada por lote) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 67.212 | 49.978 | 17.234 | 0,610 |
 
@@ -185,7 +212,8 @@ Resumen (coste en euros; con semillas, media ± desviación de 10; tabla complet
   elegido en la validación baja el coste del híbrido entre 7.000 y 13.100 € según la variante, y el de los
   demás modelos entre 10.500 y 59.500 €. Una unidad sobrante no paga almacenaje una sola semana, sino unas 2 de
   media. Ver [figuras](docs/img/comparativa/) (b) y (e).
-- **El benchmark calibrado es ~0,8 % más barato que el híbrido** (51.823 € frente a 52.227 ± 198 €) y el
+- **El benchmark calibrado es ~0,8 % más barato que el híbrido**, frente a la media de las 10 semillas (51.823 €
+  frente a 52.227 ± 198 €), y un 1,1 % frente a la ejecución de producción (semilla 42, 52.409 €). El
   híbrido no lo bate con ninguna de las 10 semillas. El híbrido gana en 2023 (lotes 1–13) y pierde en
   enero–abril de 2024 (lotes 14–17).
 - **Mejor previsión media no significa menor coste**: los preentrenados tienen el mejor WAPE (0,544–0,548),
@@ -193,8 +221,7 @@ Resumen (coste en euros; con semillas, media ± desviación de 10; tabla complet
 - **Kumo** queda por detrás del benchmark, de los híbridos y de los preentrenados zero-shot (65.618 € con la
   cabeza fija). Vale para esta configuración: la cabeza no llegó a converger en las 3 épocas fijadas de antemano.
 
-Con el percentil 0,65 en producción (`QUANTILE_ALPHA`), la nueva ejecución de los 17 lotes en Airflow cuesta
-52.409 € (semilla 42), frente a los 59.453 € de la publicada. Las figuras de la comparativa están en
+Las figuras de la comparativa están en
 `docs/img/comparativa/` (PDF y PNG) y se generan con `python experiments/figuras_comparativa.py`.
 
 *TiRex: Built with technology from NXAI.*
@@ -298,10 +325,10 @@ vendor/vn2/        scripts oficiales de VN2 (validación del simulador de costes
 
 - **Alarma de coste**, además de la de error y deriva: comparar el coste de cada lote con el del benchmark
   habría detectado el sobrepedido de enero de 2024.
-- **Nivel objetivo con información más reciente.** El benchmark usa las ventas de la semana anterior;
-  el modelo, por diseño, las de hace 3 semanas, y tarda más en reaccionar al final de la temporada alta.
-- **Una variable de "semanas desde el pico"** de la temporada, para que el modelo sepa que las medias
-  móviles de enero están infladas por diciembre.
+- **Elegir el percentil dentro del pipeline**, con la validación, en cada reentrenamiento, en lugar de fijarlo
+  en la configuración.
+- Ya probados en la comparativa, sin mejora: variables con las ventas hasta la semana anterior (retardo 1) y
+  una variable de «semanas desde el pico» de la temporada (+1.056 € con el protocolo completo).
 - **Revisar el papel de Prophet**: pesa poco, no mejora la validación y llega tarde al final de la temporada.
 - **Deriva más fina.** Con 5 variables vigiladas, la proporción que deriva solo puede moverse en saltos
   del 20 %.
