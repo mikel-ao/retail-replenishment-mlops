@@ -268,9 +268,15 @@ python scripts/simulate.py --reset
 - API: [localhost:9696/docs](http://localhost:9696/docs).
 - Monitoring tables to CSV: `python scripts/export_results.py` (writes to `docs/export/`).
 
-**5. Model comparison** (from the caches in `experiments/cache/`, without retraining)
+**5. Model comparison** (from the caches, without retraining)
+
+The caches that notebook 05 and the figures read (forecasts and runs of every model; Kumo's are already in
+the repository) are in `vn2-paper-v1-cache.tar.gz` (95 MB), attached to the GitHub release
+[`paper-v1`](https://github.com/mikel-ao/retail-replenishment-mlops/releases/tag/paper-v1). The first command
+downloads it, checks its SHA256 sum and unpacks it into `experiments/cache/`:
 
 ```bash
+python experiments/descargar_caches.py
 python experiments/run_notebook.py experiments/nb05_comparativa.py notebooks/05_comparativa_modelos.ipynb
 python experiments/figuras_comparativa.py
 ```

@@ -95,7 +95,8 @@ above the calibrated benchmark.
 
 ## Figures
 
-`python experiments/figuras_comparativa.py` runs the notebook source from the caches and writes the CSV and
+`python experiments/figuras_comparativa.py` runs the notebook source from the caches (download them first with
+`python experiments/descargar_caches.py`, from the release `paper-v1`) and writes the CSV and
 figures (a)–(f) in `img/comparativa/`: PDF without title (for LaTeX) and PNG with title. Colours by model type
 (Okabe-Ito, plus grey for rules; every pair is distinguishable under protanopia, deuteranopia and tritanopia,
 ΔE OKLab × 100 ≥ 8.6) and a marker per type.

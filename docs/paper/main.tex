@@ -379,9 +379,11 @@ For this reason all hybrid results in this paper use a single environment, the c
 {\sloppy
 \paragraph{Reproducibility.} The code is public in the repository
 \url{https://github.com/mikel-ao/retail-replenishment-mlops}, and the results in this paper correspond to
-the tag \texttt{paper-v1}. The forecasts of every model are cached in the folder \path{experiments/cache/}, so
-the analysis notebook and the figures can be regenerated without retraining, with the script
-\path{experiments/figuras_comparativa.py}. The seeds are 42 and 1--9. The comparison table, with one row per
+the tag \texttt{paper-v1}. The cached forecasts and runs of every model are in the file
+\path{vn2-paper-v1-cache.tar.gz} (95 MB), attached to the GitHub release \texttt{paper-v1}, except those of Kumo,
+which are in the repository. The script \path{experiments/descargar_caches.py} downloads it, checks its SHA256
+sum and unpacks it into \path{experiments/cache/}; the analysis notebook and the figures can then be regenerated
+without retraining, with the script \path{experiments/figuras_comparativa.py}. The seeds are 42 and 1--9. The comparison table, with one row per
 model, variant and percentile, is the file \path{docs/export/comparativa_modelos.csv}.\par}
 
 \section{Results}
