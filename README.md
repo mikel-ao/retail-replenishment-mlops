@@ -1,8 +1,9 @@
-# Reposición de stock con MLOps (VN2)
+# ML tabular reentrenado frente a modelos fundacionales en la reposición de stock (VN2)
 
-Sistema de **previsión de demanda semanal y pedidos de reposición** para 599 combinaciones de tienda × producto,
-con el ciclo completo de MLOps: entrenamiento, registro de modelos, orquestación, servicio por API,
-monitorización de deriva y reentrenamiento automático, y CI/CD.
+Comparación, medida en euros, de un modelo de **ML tabular reentrenado por lote** (Prophet + XGBoost) frente a
+**modelos fundacionales de series temporales preentrenados** (Chronos-2 de Amazon, TimesFM de Google, TiRex de
+NXAI y Kumo de NVIDIA), con métodos estadísticos clásicos y la regla del benchmark de VN2 como referencias,
+dentro de un sistema MLOps completo de reposición semanal (599 series).
 
 > Práctica del curso de Data Engineering (Laner, 2026). Datos: [VN2 Inventory Planning Challenge](https://doi.org/10.5281/zenodo.23265416), de Nicolas Vandeput (SupChains) (CC BY 4.0).
 
@@ -10,6 +11,26 @@ monitorización de deriva y reentrenamiento automático, y CI/CD.
 semanas después. Si se pide de menos, se pierden ventas (1 € por unidad); si se pide de más, el stock sobrante
 cuesta 0,20 € por unidad y semana. El sistema propone cada pedido y vigila que el modelo que lo calcula no se
 degrade con el tiempo.
+
+## Resultados clave
+
+**¿ML tabular reentrenado o modelos fundacionales?** Con el mismo simulador, la misma información y los mismos
+17 lotes de 4 semanas (enero de 2023 a abril de 2024):
+
+- **La política de pedidos pesa más que cualquier modelo.** Elegir en la validación de 2022 el percentil del
+  nivel objetivo (0,65 en lugar del ratio crítico 0,833) ahorra unos **8.600 €** al modelo tabular, más que
+  cualquier cambio de modelo.
+- **Con la política calibrada, el ML tabular supera a los fundacionales**: 52.227 ± 198 € (10 semillas) frente
+  a 57.761–61.271 € de los zero-shot (**5.500–9.000 €** más) y 65.618–67.212 € de Kumo.
+- **Pero la regla calibrada gana a ambos**: el benchmark de VN2 con sus semanas de cobertura elegidas en la
+  validación cuesta 51.823 €, **~0,8 % menos** que el ML tabular (media de las semillas) y entre un 11 y un
+  30 % menos que los fundacionales.
+- **El mejor WAPE no da el menor coste**: los fundacionales zero-shot tienen la mejor previsión media (WAPE
+  0,544–0,548 frente a 0,563), pero cuestan más; el coste lo decide el cuantil de la demanda de 3 semanas.
+- **Producción pasa de 59.453 € a 52.409 €** al usar el percentil de validación, con todo entrenado en un
+  solo entorno.
+
+Detalle en [Resultados](#resultados) y [Comparativa de modelos](#comparativa-de-modelos).
 
 ![Panel de Grafana](docs/img/grafana_dashboard.png)
 
