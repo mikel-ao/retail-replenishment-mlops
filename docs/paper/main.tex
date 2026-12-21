@@ -1,21 +1,24 @@
 \documentclass[11pt,a4paper]{article}
 
-\usepackage[T1]{fontenc}
-\usepackage[utf8]{inputenc}
-\usepackage{lmodern}
+\usepackage{fontspec}
 \usepackage[margin=2.5cm]{geometry}
 \usepackage{amsmath}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
 \usepackage[font=small,labelfont=bf]{caption}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
+\def\UrlBreaks{\do\/\do-\do\_\do.}
 
 % Figures: untitled PDFs from docs/img/comparativa/. Captions below figures, above tables.
 \graphicspath{{../img/comparativa/}}
 
-\title{The ordering policy matters more than the forecasting model: a cost-based comparison of retrained
-gradient-boosted trees, time-series foundation models and classical methods on the VN2 replenishment data}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\title{Policy before model: a cost-based comparison of retrained gradient-boosted trees and time-series
+foundation models for weekly replenishment}
 \author{}
 \date{}
 
@@ -32,17 +35,315 @@ gradient-boosted trees, time-series foundation models and classical methods on t
 \section{Related work}
 \label{sec:related}
 
+% ---------------------------------------------------------------------------------------------------------
 \section{Data and problem}
 \label{sec:data}
 
+We use the data of the VN2 Inventory Planning Challenge \citep{vn2dataset}: weekly sales and stock
+availability of 599 store--product series of a single retailer, from April 2021 to June 2024. Products and
+stores are anonymized; each series carries four product hierarchy levels and two store attributes, which some
+models use as categorical inputs.
+
+\paragraph{Ordering process.} The order for week $k$ is placed before week $k$, when sales are known up to week
+$k-1$, and it arrives at the start of week $k+2$. Because the next order arrives in week $k+3$, the stock on
+hand plus the stock in transit after ordering has to cover the demand of weeks $k$, $k+1$ and $k+2$. We write
+$y_{3,k} = d_k + d_{k+1} + d_{k+2}$ for this three-week demand. Demand that cannot be served is lost. Each
+unit of lost sales costs $b = 1$~€ and each unit on hand at the end of a week costs $h = 0.20$~€; the two
+costs are the same for every product (Table~\ref{tab:problem}).
+
+\paragraph{Censored demand.} In a week without stock, sales are a lower bound on demand. We treat demand in
+those weeks as missing rather than as zero, both in training targets and in metrics. Stock-outs are 2.7\,\%
+of the series-weeks in the validation period. Treating censored observations as missing, rather than as
+demand, is the usual starting point for inventory control with censored demand \citep{huh2011censored}.
+
+\paragraph{Periods.} Data up to 26 December 2022 are used for the initial training of every model that is
+trained. The last 12 order weeks of that period (10 October to 26 December 2022) form the validation period,
+on which every decision of the protocol is taken (Section~\ref{sec:protocol}). The evaluation period has 67
+order weeks, from 2 January 2023 to 8 April 2024, split into 17 batches as in the production pipeline: 16
+batches of four weeks and a final batch of three. The simulation starts from the stock state observed at the
+beginning of 2023. The first two weeks are excluded from the cost, because no order placed in the evaluation
+period can arrive before week 3. The simulator reproduces the official VN2 cost of the benchmark orders in the
+competition round (4,334.0~€).
+
+\begin{table}[t]
+  \centering
+  \caption{Problem parameters and periods.}
+  \label{tab:problem}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    Item & Value \\
+    \midrule
+    Series & 599 store--product pairs, weekly, April 2021 -- June 2024 \\
+    Shortage cost $b$ & 1~€ per unit of lost sales \\
+    Holding cost $h$ & 0.20~€ per unit on hand at the end of a week \\
+    Information at order time & sales up to week $k-1$ \\
+    Lead time & 2 weeks (order for week $k$ arrives at the start of $k+2$) \\
+    Demand to cover & $y_{3,k} = d_k + d_{k+1} + d_{k+2}$ \\
+    Unmet demand & lost (no backorders) \\
+    Censored weeks & demand missing, not zero \\
+    Initial training & up to 26 December 2022 \\
+    Validation & 12 order weeks, 10 October -- 26 December 2022 \\
+    Evaluation & 67 order weeks, 2 January 2023 -- 8 April 2024, 17 batches \\
+    Cost accounting & first 2 weeks of the evaluation period excluded \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------------------------------------
 \section{Methods: models and policy}
 \label{sec:methods}
 
+\subsection{Ordering policy}
+
+All models feed the same order-up-to policy. In week $k$ the order is
+\begin{equation}
+  q_k = \max\left(0,\; S_k - I_k - T_k\right),
+\end{equation}
+where $I_k$ is the stock on hand at the end of week $k-1$, $T_k$ the stock in transit and $S_k$ the target
+level. For the forecasting models, $S_k$ is the $p$-quantile of the forecast distribution of $y_{3,k}$. The
+single-period critical ratio $p = b/(b+h) = 0.833$ is optimal when a surplus unit incurs the holding cost
+once; it is the percentile used in the published run of the production system. Section~\ref{sec:protocol}
+describes how $p$ is chosen in this comparison.
+
+The VN2 benchmark rule computes a 13-week moving average of deseasonalized sales up to $k-1$ and multiplies it
+by the sum of the seasonal factors of the next four weeks (four weeks of cover). The seasonal factors are ISO
+week averages estimated on data before the evaluation period. Its weeks of cover play the role that the
+percentile plays for the forecasting models.
+
+\subsection{Hybrid Prophet + XGBoost model}
+
+The tabular model follows the hybrid design of \citet{elorza2026hybrid}. Prophet \citep{taylor2018prophet} is
+fitted per department group on aggregated demand, corrected for stock-outs, with multiplicative yearly
+seasonality (Fourier order 10) and a changepoint prior scale of 0.05. Three of its components enter the
+tabular model as features: the ratio of the group's fitted value in the target week to its mean over weeks
+$t-15$ to $t-3$, the yearly component and the growth of the trend over three weeks. A first XGBoost model \citep{chen2016xgboost} with Tweedie loss (variance
+power 1.3) forecasts the weekly mean of each series. A second XGBoost model with the quantile (pinball) loss
+\citep{koenker1978quantiles} is trained on $y_{3,k}$ at level $p$ and gives $S_k$ directly. Both use 600
+trees, learning rate 0.03, maximum depth 6, minimum child weight 5, and row and column subsampling of 0.8.
+
+The features are lags of 3, 4, 5, 8, 13 and 52 weeks; moving averages over 4, 8, 13 and 26 weeks; the
+standard deviation over 8 weeks; the shares of weeks without sales and without stock over 13 weeks; the age
+of the series; week of year, month and holiday indicators; and the six hierarchy levels as categorical
+variables. All row features use sales up to $t-3$ (lag 3), a choice made when the production system was
+built. A lag-1 variant shifts every lag and window by two weeks (lags 1, 2, 3, 6, 13 and 52).
+
+\paragraph{Retraining per batch.} The retrained variant applies the rules of the production pipeline
+\citep{sculley2015debt}. After each batch, the pipeline computes the WAPE of the current model (the champion)
+and the Jensen--Shannon distance of five features between the batch and the 52 weeks before the champion's
+training cutoff \citep{gama2014drift}. It retrains if the WAPE exceeds the champion's reference WAPE by more
+than 10\,\% or if at least 30\,\% of the features drift (distance above 0.10). A challenger is trained without
+the last two weeks of the batch and compared with the champion on those two weeks; it is promoted only if
+its WAPE is at least 1\,\% lower, and it is then refitted on the full batch. These decisions depend only on
+the mean model, so the percentile does not change which versions are promoted. The frozen variant uses the
+initial version in all batches.
+
+\subsection{Time-series foundation models}
+
+Three models are used zero-shot: Chronos-2 \citep{ansari2025chronos2}, an encoder transformer that extends
+Chronos \citep{ansari2024chronos}; TimesFM 2.5 \citep{das2024timesfm}, a decoder-only transformer; and TiRex
+\citep{auer2025tirex}, based on xLSTM. In each order week they receive the demand history of every series up
+to $t-1$, with stock-out weeks as missing values, and return quantiles for horizons 1, 2 and 3: the deciles
+0.1--0.9 for TimesFM 2.5 and TiRex, and 21 levels for Chronos-2. Chronos-2 is also run with covariates:
+calendar variables (week of year and holidays, known for $t$, $t+1$ and $t+2$) and the product and store
+hierarchy as categorical inputs.
+
+Kumo Forecast \citep{nvidia2026kumo} combines a frozen MOMENT-1-large encoder \citep{goswami2024moment} with a
+forecasting head trained on VN2. The context is 256 weeks in patches of 8, with stock-out and pre-history
+weeks masked; the head is trained with a masked mean squared error for 3 epochs (batch size 256, one-cycle
+learning-rate schedule with maximum $10^{-4}$). It is run in two variants: a head trained once on data before
+2023 (fixed head) and a head retrained at the start of each batch. Kumo returns point forecasts only.
+
+\subsection{Classical methods}
+
+Croston's method with the Syntetos--Boylan correction (SBA) \citep{croston1972,syntetos2005sba}, TSB
+\citep{teunter2011tsb} with smoothing constants $\alpha_d = \alpha_p = 0.1$ (the same smoothing as SBA, not
+tuned), automatic exponential smoothing in state-space form \citep{hyndman2002ets} and a 52-week seasonal naive
+forecast are refitted in every order week with the history up to $t-1$, using the statsforecast library
+\citep{garza2022statsforecast}. The library does not support seasonal periods above 24, so the automatic
+exponential smoothing model has no seasonal component. When a series has no observation one year earlier,
+the seasonal naive forecast falls back to the mean of the last 13 weeks.
+
+\subsection{From per-step forecasts to a three-week quantile}
+
+The policy needs a quantile of the sum of three weekly demands. For models that return per-step quantiles we
+consider two aggregations: (a) independent sampling from the per-step distributions and the quantile of the
+sum, and (b) the sum of the per-step quantiles. For models that return point forecasts (classical methods,
+Kumo and the benchmark forecast), the distribution comes from the empirical residuals of the last 26 order
+weeks whose three-week demand is already known at order time, scaled by the 13-week mean demand of each
+series, aggregated with (a), (b) or (c) the residuals of the three-week sum. The hybrid needs no aggregation:
+its quantile model is trained on $y_{3,k}$. Table~\ref{tab:models} summarizes the models.
+
+\begin{table}[t]
+  \centering
+  \caption{Models compared. Information: last week of sales used at order time $t$.}
+  \label{tab:models}
+  \small
+  \begin{tabularx}{\textwidth}{@{}l l L l >{\raggedright\arraybackslash}p{3.2cm}@{}}
+    \toprule
+    Type & Model & Architecture & Information & Training on VN2 \\
+    \midrule
+    Rule & VN2 benchmark \citep{vn2dataset} & moving average $\times$ seasonal factor & $t-1$ & none \\
+    Classical & Croston SBA \citep{syntetos2005sba} & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
+    Classical & TSB \citep{teunter2011tsb} & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
+    Classical & AutoETS \citep{hyndman2002ets} & exponential smoothing (state space) & $t-1$ & refit weekly \\
+    Classical & Seasonal naive & seasonal naive (52 weeks) & $t-1$ & none \\
+    Tabular ML & Hybrid, retrained & gradient-boosted trees + Prophet & $t-3$ (or $t-1$) & per batch (monitoring rules) \\
+    Tabular ML & Hybrid, frozen & gradient-boosted trees + Prophet & $t-3$ (or $t-1$) & once, before 2023 \\
+    Foundation & Chronos-2 \citep{ansari2025chronos2} & transformer (encoder) & $t-1$ & none (zero-shot) \\
+    Foundation & TimesFM 2.5 \citep{das2024timesfm} & transformer (decoder) & $t-1$ & none (zero-shot) \\
+    Foundation & TiRex \citep{auer2025tirex} & xLSTM & $t-1$ & none (zero-shot) \\
+    Foundation & Kumo Forecast \citep{nvidia2026kumo} & frozen MOMENT encoder + trained head & $t-1$ & head: once, or per batch \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------------------------------------------
 \section{Experimental protocol}
 \label{sec:protocol}
 
+The protocol fixes five rules for all models:
+\begin{enumerate}
+  \item \emph{Information up to $t-1$.} For every model, the inventory position (stock on hand and in transit)
+  uses the sales known up to the previous week, as the VN2 rules allow, and the forecast covers weeks $t$,
+  $t+1$ and $t+2$. The time-series models receive their context up to $t-1$. The features of the hybrid use
+  lag 3 by design; the lag-1 variant is evaluated with the same protocol.
+  \item \emph{Censored demand as missing.} Stock-out weeks enter the context as missing values, or masked for
+  Kumo, never as zeros. statsforecast does not accept gaps, so for the classical methods those weeks are
+  imputed with the mean of the previous eight in-stock weeks. On the validation period, Croston SBA has a bias
+  of $-23.6$\,\% with this imputation and $-26.5$\,\% when stock-outs are taken as sales.
+  \item \emph{Decisions on validation only.} The aggregation method and the percentile are chosen on the 2022
+  validation period and fixed before the 17 batches are evaluated. The method is the one whose coverage at
+  $p = 0.833$ is closest to 83.3\,\%; the percentile is the one with the lowest validation cost on the grid
+  0.60--0.85 in steps of 0.05, plus 0.833. The validation period is played with the same simulator and the same
+  kind of initial state as the evaluation period. For the hybrid, the quantile model is retrained at the start
+  of each of three four-week validation windows with the data before it, and the percentile with the lowest
+  mean cost over seeds is chosen.
+  \item \emph{Seeds for the stochastic model.} The hybrid is run with 10 seeds (42 and 1--9); the seed changes the
+  row and column subsampling of both XGBoost models, while Prophet does not depend on it. The other models
+  are deterministic: two runs of each zero-shot model gave identical forecasts, and Kumo runs with fixed seed
+  and deterministic algorithms. Comparisons between the hybrid and a deterministic model are made seed by
+  seed.
+  \item \emph{One simulator.} All target levels go through the same simulator and the same batch split. It
+  reproduces the official VN2 benchmark cost and the published costs of the production system to the cent
+  (59,453~€ for the retrained hybrid, 62,003~€ for the frozen hybrid and 57,870~€ for the benchmark, at
+  $p = 0.833$). Each hybrid variant repeats the monitoring, retraining and promotion rules of the pipeline and
+  takes its own decisions; with lag 3, seed 42 and the registered initial version it reproduces the published
+  run decision by decision.
+\end{enumerate}
+
+\paragraph{Decisions fixed a priori and decisions added later.} The percentile grid, the aggregation methods,
+the 26-week residual window, Kumo's three training epochs and the rule for Kumo windows without any complete
+8-week patch (all included, with the benchmark forecast as fallback for non-finite outputs) were fixed before
+any batch was evaluated. Two decisions were added afterwards and are reported as such. First, after the first
+group of models had been evaluated, the grid was extended downwards in steps of 0.05 whenever the validation
+minimum fell on its lower edge; the choice is still made on validation only, and it affects the benchmark with
+a percentile (0.55) and the seasonal naive method (which stays at 0.60). Second, a ``weeks since the seasonal
+peak'' feature for the hybrid was tested after the January--April 2024 results had been seen; it is a
+hypothesis formed a posteriori and is evaluated only with the full protocol.
+
+\paragraph{The same opportunities for the benchmark.} The forecasting models choose a percentile on
+validation; the benchmark rule is given the same opportunity in two forms. Its weeks of cover are chosen on the
+grid 2--6 by validation cost (three weeks: the \emph{calibrated} benchmark), and, separately, its weekly
+forecast is passed through the residual procedure of the classical methods to choose a percentile. Its
+seasonal factors for the validation period use only data before 10 October 2022.
+
+\paragraph{Fallback rows.} In 72 order-week rows per Kumo variant (70 in 2022 and 2 in the first batch) the
+context contains no observation at all, because the series has just started. These rows use the benchmark
+forecast, which is zero there, as for the other models without history.
+
+Table~\ref{tab:validation} lists the decisions. No model chooses $p = 0.833$. The validation curves are flat
+near their minimum: for the hybrid with lag 1 the costs at 0.65 and 0.70 differ by 10~€, less than the
+standard deviation over seeds, and with lag 3 by 44~€.
+
+\begin{table}[t]
+  \centering
+  \caption{Decisions taken on the 2022 validation period (12 order weeks). Hybrid costs are means over 10
+  seeds. Aggr.: aggregation method. Cov.: share of rows with $S_k \geq y_{3,k}$ at $p = 0.833$ for the chosen aggregation method.}
+  \label{tab:validation}
+  \small
+  \begin{tabular}{@{}lccrr@{}}
+    \toprule
+    Model & Aggr. & Setting & Cov.\ at 0.833 & Val.\ cost (€) \\
+    \midrule
+    Hybrid, lag 3 & -- & $p = 0.65$ & -- & 10,612 \\
+    Hybrid, lag 1 & -- & $p = 0.65$ & -- & 10,694 \\
+    Benchmark + percentile & (b) & $p = 0.55$ & 0.824 & 11,145 \\
+    Benchmark, weeks of cover & -- & 3 weeks & -- & 11,168 \\
+    TSB & (b) & $p = 0.70$ & 0.761 & 11,221 \\
+    Croston SBA & (b) & $p = 0.70$ & 0.755 & 11,267 \\
+    Kumo (both variants) & (b) & $p = 0.75$ & 0.757 & 11,526 \\
+    Chronos-2 + covariates & (b) & $p = 0.70$ & 0.776 & 11,581 \\
+    TiRex & (b) & $p = 0.70$ & 0.779 & 12,088 \\
+    AutoETS & (b) & $p = 0.70$ & 0.769 & 12,215 \\
+    Chronos-2 & (b) & $p = 0.70$ & 0.765 & 12,261 \\
+    TimesFM 2.5 & (b) & $p = 0.75$ & 0.706 & 12,270 \\
+    Seasonal naive & (b) & $p = 0.60$ & 0.842 & 13,000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
 \subsection{Experimental setup and reproducibility}
 \label{sec:setup}
+
+\paragraph{Environments.} The hybrid and the classical methods were run in the container image of the
+production pipeline (Airflow 3.4.0, Linux aarch64) on a MacBook Air with an Apple M2 (8 cores: 4 performance
+and 4 efficiency) and 8 GB of RAM, under macOS 27.0.1; statsforecast was installed next to the image without
+modifying it. The zero-shot foundation models were run on the CPU of the same Mac under macOS. Kumo was run on
+a PC with an Intel Xeon E5-2697A v4 (2.60 GHz), 64 GB of RAM and an NVIDIA RTX 5060 with 8 GB, under Ubuntu
+24.04.5 LTS (driver 595.112.07, PyTorch 2.16.0+cu132, Python 3.11, Kumo-TS commit ad459475); the PC was used
+only for Kumo.
+
+\paragraph{Library versions.} Python 3.11.18 in all environments. Container: xgboost 3.2.0, prophet 1.6.0
+(cmdstanpy 1.3.2), pandas 2.3.3, numpy 2.4.6, scikit-learn 1.9.1, scipy 1.17.1, MLflow 3.18.1, Evidently
+0.7.23 and statsforecast 2.1.1. Mac: chronos-forecasting 3.0.0, timesfm 3.0.2, tirex-ts 1.4.2 and PyTorch
+2.15.0, with the checkpoints \path{amazon/chronos-2}, \path{google/timesfm-2.5-200m-pytorch} and
+\path{NX-AI/TiRex}.
+
+\paragraph{Compute.} Table~\ref{tab:compute} gives the time per order week. The zero-shot models used
+1.8--2.1 GB of memory per process.
+
+\begin{table}[t]
+  \centering
+  \caption{Compute time per order week (s/week, all series). Single measurements.}
+  \label{tab:compute}
+  \small
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} l r c L@{}}
+    \toprule
+    Model & Hardware & s/week & GPU & Note \\
+    \midrule
+    Hybrid & Mac, container & $\approx 5$ & no & training of one version (mean and quantile model) \\
+    Croston SBA, TSB, seasonal naive & Mac, macOS & 0.05--0.06 & no & one validation pass, 584 series \\
+    AutoETS & Mac, macOS & 9.0 & no & one validation pass, 8 processes \\
+    Chronos-2 & Mac, macOS & 6 & no & 599 series \\
+    Chronos-2 + covariates & Mac, macOS & 106 & no & 599 series \\
+    TimesFM 2.5 & Mac, macOS & 40 & no & 599 series \\
+    TiRex & Mac, macOS & 66 & no & 599 series \\
+    Kumo, inference & PC, RTX 5060 & $\leq 2.2$ & yes & derived from logged step times (upper bound) \\
+    Kumo, head training & PC, RTX 5060 & 85--363 per head & yes & 3 epochs; grows with the training data \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The classical times were measured on macOS in one pass over the 12 validation weeks; the classical forecasts
+used in the results were computed in the container. The Kumo inference time is derived from logged step
+times: the interval between the start of the fixed-head step and the start of the next step (512~s for 107
+order weeks), minus the logged training time of its two heads (275~s); it includes data loading and is
+therefore an upper bound.
+
+\paragraph{Platform sensitivity.} The cost of the tree models depends on the platform on which they are
+trained: with the same code, data, seed and promotion schedule, the published retrained hybrid costs
+56,975~€ when all versions are trained on macOS and 60,076~€ when all are trained on Linux ($p = 0.833$).
+For this reason all hybrid results in this paper use a single environment, the container.
+
+{\sloppy
+\paragraph{Reproducibility.} The code is public in the repository
+\url{https://github.com/mikel-ao/retail-replenishment-mlops}, and the results in this paper correspond to
+% TODO: fix the commit hash at submission.
+commit \texttt{[commit]}. The forecasts of every model are cached in the folder \path{experiments/cache/}, so
+the analysis notebook and the figures can be regenerated without retraining, with the script
+\path{experiments/figuras_comparativa.py}. The seeds are 42 and 1--9. The comparison table, with one row per
+model, variant and percentile, is the file \path{docs/export/comparativa_modelos.csv}.\par}
 
 \section{Results}
 \label{sec:results}
@@ -56,10 +357,7 @@ gradient-boosted trees, time-series foundation models and classical methods on t
 \section{Conclusion}
 \label{sec:conclusion}
 
-% Placeholder so that BibTeX runs on the skeleton; remove once the text cites the data.
-\nocite{vn2dataset}
-
 \bibliographystyle{plainnat}
-\bibliography{referencias}
+{\raggedright\bibliography{referencias}}
 
 \end{document}

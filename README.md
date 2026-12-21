@@ -14,14 +14,15 @@ MLOps system for weekly replenishment (599 series).
 **Question: retrained tabular ML or time-series foundation models?** Same simulator, same information at
 order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
 
-- **The ordering policy weighs more than any model.** Choosing the target percentile on the 2022 validation
-  (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model, more
-  than any change of model.
+- **The target percentile weighs more than the gap between models.** Choosing the target percentile on the 2022 validation
+  (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model. For
+  every model, the single-period critical ratio costs more than the gap between that model and the best model
+  at validated percentiles.
 - **With the calibrated policy, tabular ML beats the foundation models**: €52,227 ± 198 (mean ± s.d. over 10
   seeds) against €57,761–61,271 for the zero-shot models (**€5,500–9,000** more) and €65,618–67,212 for Kumo.
 - **The calibrated rule beats both.** The VN2 benchmark with its weeks of cover chosen on the same validation
   costs €51,823: **~0.8 % less** than tabular ML (mean of 10 seeds; 1.1 % less than the production run, seed
-  42) and 11–30 % less than the foundation models.
+  42); the foundation models cost 11.5–29.7 % more.
 - **The best WAPE does not give the lowest cost.** The zero-shot foundation models have the best mean forecast
   (WAPE 0.544–0.548 vs. 0.563), but cost more: the cost depends on the 3-week quantile, not on the accuracy of the mean forecast.
 - **Production goes from €59,453 to €52,409** with the validated percentile and all models trained in one
