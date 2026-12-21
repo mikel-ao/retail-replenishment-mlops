@@ -15,6 +15,12 @@
 # El código está en `experiments/zoo/` y no en `src/retail/`: `src/` se monta en los contenedores de
 # Airflow y de la API, y `registry.log_hybrid` empaqueta `src/retail` entero dentro de cada modelo que
 # registra en MLflow. Así los experimentos y sus dependencias no llegan a producción.
+#
+# **Nombres en las tablas.** Para que no haya ambigüedad entre modelos, las tablas usan: **híbrido
+# (reentreno por lote)** para el «sistema» (el híbrido con champion reentrenado y promocionado lote a
+# lote), **híbrido (sin reentreno)** para el «congelado» (la versión 1 en todos los lotes), **Kumo
+# (cabeza fija)** y **Kumo (cabeza reentrenada por lote)** para las dos variantes de Kumo. En el texto
+# y en el código, «sistema» y «congelado» se refieren a las dos variantes del híbrido.
 
 # %%
 import sys
@@ -38,7 +44,32 @@ from experiments.zoo import protocol as P  # noqa: E402
 from retail import config as C  # noqa: E402
 
 pd.set_option("display.width", 200)
+
+import re  # noqa: E402
+
+KUMO_NAMES = {"congelado": "Kumo (cabeza fija)", "sistema": "Kumo (cabeza reentrenada por lote)"}
+
+
+def nombre(x):
+    """Nombre de las tablas a partir del nombre interno (sistema/congelado, kumo sistema/congelado)."""
+    if not isinstance(x, str):
+        return x
+    x = re.sub(r"\bkumo (congelado|sistema)\b", lambda m: KUMO_NAMES[m.group(1)], x)
+    x = x.replace("(sistema)", "(reentreno por lote)").replace("(congelado)", "(sin reentreno)")
+    x = re.sub(r"\bsistema\b", "híbrido (reentreno por lote)", x)
+    return re.sub(r"\bcongelado\b", "híbrido (sin reentreno)", x)
+
+
+def rn(obj):
+    """Aplica `nombre` al índice, a las columnas y a la columna `model` de una tabla (solo al mostrarla)."""
+    obj = obj.rename(index=nombre, columns=nombre) if isinstance(obj, pd.DataFrame) else obj.rename(index=nombre)
+    if isinstance(obj, pd.DataFrame) and "model" in obj:
+        obj = obj.assign(model=obj["model"].map(nombre))
+    return obj
+
+
 pd.set_option("display.max_columns", 30)
+pd.set_option("display.max_colwidth", 80)   # nombres largos de las tablas (ver la nota de nombres)
 df, fe = harness.dataset()
 print(f"{df.groupby(C.ID_COLS).ngroups} series, semanas de {df['week'].min().date()} a {df['week'].max().date()}")
 
@@ -106,7 +137,7 @@ prom = hr.promotions().set_index("version")["cutoff"]
 week_batch = {w: b.number for b in hr.pipeline.batches() for w in b.weeks}
 champ = hr.champion_of_batch()
 gap = pd.Series({w: int((w - prom[champ[b]]) / pd.Timedelta(weeks=1)) + 1 for w, b in week_batch.items()})
-print(f"Sistema: los parámetros acaban entre k-{gap.min()} y k-{gap.max()} (mediana k-{int(gap.median())})")
+print(f"Híbrido (reentreno por lote): los parámetros acaban entre k-{gap.min()} y k-{gap.max()} (mediana k-{int(gap.median())})")
 pd.DataFrame({"lote": week_batch, "versión": {w: champ[b] for w, b in week_batch.items()},
               "parámetros hasta k-": gap}).groupby("lote").agg(
     versión=("versión", "first"), desde=("parámetros hasta k-", "min"), hasta=("parámetros hasta k-", "max")).T
@@ -141,10 +172,10 @@ res_pub = pd.concat([harness.evaluate(fc, df, fe) for fc in published], ignore_i
 cmp = harness.check_reproduction(res_pub, {p: p for p in ("sistema", "congelado", "benchmark")})
 print("¿Reproduce al céntimo?", cmp.attrs["ok_by_policy"], "· mayor diferencia (€):", cmp.attrs["max_abs_diff"])
 assert cmp.attrs["ok"], cmp.attrs["bad_batches"]
-cmp.xs("dif", axis=1, level=1).round(2).T
+rn(cmp.xs("dif", axis=1, level=1).round(2).T)
 
 # %%
-harness.summary(res_pub).round(3)
+rn(harness.summary(res_pub).round(3))
 
 # %% [markdown]
 # La comprobación redondea a céntimos antes de comparar: los costes son sumas de múltiplos de 0,2 € y
@@ -190,7 +221,7 @@ seeds_linux = pd.read_csv(ROOT / "experiments" / "cache" / "seeds_linux-xgb3.2.0
 res_linux = seeds_linux[seeds_linux["seed"] == 42].drop(columns="seed").assign(
     model=lambda d: d["model"] + " (todo en Linux)")
 env = harness.summary(pd.concat([res_pub, res_mac, res_linux]))[["cost", "holding", "shortage", "coverage", "wape"]]
-env.round(3)
+rn(env.round(3))
 
 # %% [markdown]
 # Con la misma semilla, los mismos datos y las mismas promociones, solo cambiando dónde se entrena:
@@ -221,7 +252,7 @@ res_info = pd.concat([res_pub, res_b3], ignore_index=True)
 period = np.where(res_info["batch"] <= 13, "lotes 1-13 (2023)", "lotes 14-17 (ene-abr 2024)")
 by_period = res_info.pivot_table(index="model", columns=period, values="cost", aggfunc="sum")
 by_period["total"] = by_period.sum(axis=1)
-by_period.round(1)
+rn(by_period.round(1))
 
 # %% [markdown]
 # Quitarle al benchmark las dos semanas más recientes le cuesta poco: unos **200 €** en total (58.069 €
@@ -255,21 +286,21 @@ seeds = pd.read_csv(ROOT / "experiments" / "cache" / "seeds_produccion.csv")
 tot, st = seed_stats(seeds)
 assert tot.loc[42].round(1).to_dict() == res_pub.groupby("model")["cost"].sum().round(1)[["congelado", "sistema"]].to_dict()
 print("Semilla 42 = publicado ✓")
-st.round(3)
+rn(st.round(3))
 
 # %%
 for per, lo, hi in [("lotes 1-13", 1, 13), ("lotes 14-17", 14, 17)]:
     t = seeds[seeds["batch"].between(lo, hi)].pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
     b = res_pub[(res_pub["model"] == "benchmark") & res_pub["batch"].between(lo, hi)]["cost"].sum()
     print(f"{per}: benchmark {b:,.0f} € · " + " · ".join(
-        f"{m} {t[m].mean():,.0f} ± {t[m].std():,.0f} € (gana al benchmark en {(t[m] < b).mean():.0%})" for m in t))
-tot.round(1)
+        f"{nombre(m)} {t[m].mean():,.0f} ± {t[m].std():,.0f} € (gana al benchmark en {(t[m] < b).mean():.0%})" for m in t))
+rn(tot.round(1))
 
 # %% [markdown]
 # Como comparación, las mismas 10 semillas con todo entrenado en Linux:
 
 # %%
-seed_stats(seeds_linux)[1].round(3)
+rn(seed_stats(seeds_linux)[1].round(3))
 
 # %% [markdown]
 # **Lectura** (reparto de entornos de producción, 10 semillas):
@@ -349,8 +380,8 @@ st["gana al benchmark (t-3)"] = tot.lt(bench3).mean()
 st["gana al sistema publicado"] = tot.lt(pub_tot := res_pub.query("model == 'sistema'")["cost"].sum()).mean()
 st["promociones (media)"] = ev[ev["event"] == "promoted"].groupby(["lag", "seed"]).size().groupby("lag").mean().rename(
     lambda k: f"sistema (retardo {k})")
-print(f"Referencias: sistema publicado {pub_tot:,.1f} € · benchmark {bench:,.1f} € · benchmark (t-3) {bench3:,.1f} €")
-st.round(3)
+print(f"Referencias: híbrido (reentreno por lote) publicado {pub_tot:,.1f} € · benchmark {bench:,.1f} € · benchmark (t-3) {bench3:,.1f} €")
+rn(st.round(3))
 
 # %%
 pairs = {
@@ -360,7 +391,7 @@ pairs = {
     "mejora media del retardo 1 en el sistema (€)": (tot["sistema (retardo 3)"] - tot["sistema (retardo 1)"]).mean(),
     "mejora media del retardo 1 en el congelado (€)": (tot["congelado (retardo 3)"] - tot["congelado (retardo 1)"]).mean(),
 }
-pd.Series(pairs).round(3).to_frame("valor")
+rn(pd.Series(pairs).round(3).to_frame("valor"))
 
 # %% [markdown]
 # ### Enero-abril de 2024 (lotes 14-17): ¿el exceso de stock era por el retardo?
@@ -382,8 +413,8 @@ def period_table(lo: int, hi: int) -> pd.DataFrame:
                                                 "coverage mean", "s_over_y3 mean"]]
 
 
-print("Lotes 14-17"); display(period_table(14, 17).round(3))  # noqa: F821
-print("Lotes 1-13"); display(period_table(1, 13).round(3))  # noqa: F821
+print("Lotes 14-17"); display(rn(period_table(14, 17).round(3)))  # noqa: F821
+print("Lotes 1-13"); display(rn(period_table(1, 13).round(3)))  # noqa: F821
 
 # %% [markdown]
 # **Lectura** (10 semillas, todo en Linux, cada variante con sus propias promociones):
@@ -569,13 +600,13 @@ def table(res_cl, res_hy, lo=1, hi=17):
 
 
 print("Lotes 1-17")
-display(table(cl_res, hy_res).round(3))  # noqa: F821
+display(rn(table(cl_res, hy_res).round(3)))  # noqa: F821
 
 # %%
 print("Lotes 14-17 (enero-abril de 2024)")
-display(table(cl_res, hy_res, 14, 17).round(3))  # noqa: F821
+display(rn(table(cl_res, hy_res, 14, 17).round(3)))  # noqa: F821
 print("Lotes 1-13")
-display(table(cl_res, hy_res, 1, 13).round(3))  # noqa: F821
+display(rn(table(cl_res, hy_res, 1, 13).round(3)))  # noqa: F821
 
 # %% [markdown]
 # ### 8.1 Dos efectos por separado: modelo y percentil
@@ -598,7 +629,7 @@ for label, base in names.items():
                       "coste con p elegido": cst, "efecto del percentil": cst - c83,
                       "efecto del modelo con 0,833": c83 - hy_ref["0,83"],
                       "efecto del modelo con p elegido": cst - hy_ref["validación"]}
-pd.DataFrame(dec_tab).T.round(2)
+rn(pd.DataFrame(dec_tab).T.round(2))
 
 # %% [markdown]
 # ### 8.2 Diagnóstico (no elegible): ¿cuánto pesó la elección del método (b)?
@@ -743,7 +774,7 @@ eff = {
     "reentrenamiento (retardo 3, p 0,65)": effect(Zx(3, "validación"), Sx(3, "validación")),
     "reentrenamiento (retardo 1, p 0,65)": effect(Zx(1, "validación"), Sx(1, "validación")),
 }
-display(tot_h.agg(["mean", "std"]).T.round(0))  # noqa: F821
+display(rn(tot_h.agg(["mean", "std"]).T.round(0)))  # noqa: F821
 pd.DataFrame(eff).T.round(2)
 
 # %% [markdown]
@@ -821,7 +852,7 @@ for n in ("chronos2", "chronos2_cov", "tirex", "timesfm25"):
                      "frente al congelado r3 (mismo p)": cst - ref_z["validación"],
                      "frente al sistema r3 (mismo p)": cst - ref_h["validación"],
                      "frente al congelado r3 con 0,833": c83 - ref_z["0,83"]}
-pd.DataFrame(pt_dec_tab).T.round(2)
+rn(pd.DataFrame(pt_dec_tab).T.round(2))
 
 # %% [markdown]
 # **Lectura de la fase 2**
@@ -895,7 +926,7 @@ fase3 = pd.concat([hy3, prod_pico, hyp], ignore_index=True)
 tot3 = fase3.pivot_table(index="seed", columns="model", values="cost", aggfunc="sum")
 print("Promociones por semilla · sin pico:", ev3[ev3["event"] == "promoted"].groupby("seed").size().mean(),
       "· con pico:", ev_pico[ev_pico["event"] == "promoted"].groupby("seed").size().mean())
-tot3.agg(["mean", "std", "min", "max"]).T.round(0)
+rn(tot3.agg(["mean", "std", "min", "max"]).T.round(0))
 
 # %%
 B3 = {lab: v for lab, v in bench3.items()}
@@ -909,7 +940,7 @@ for lo, hi, lab in ((1, 17, "lotes 1-17"), (1, 13, "lotes 1-13"), (14, 17, "lote
                   "pico mejora en": f"{int((b < a).sum())}/10",
                   "benchmark 3 semanas": B3[lab], "con pico por debajo del benchmark": f"{int((b < B3[lab]).sum())}/10",
                   "sistema publicado": pub}
-pd.DataFrame(rows3).T
+rn(pd.DataFrame(rows3).T)
 
 # %% [markdown]
 # **Resultado (protocolo): la variable empeora el coste.**
@@ -1002,16 +1033,16 @@ for v, fc in kumo_fc.items():
     m = b.merge(ref, on=["Store", "Product", "week"], how="left", suffixes=("", "_bench"))
     assert m["f1_bench"].notna().all()
     diff = np.abs(m[["f1", "f2", "f3"]].to_numpy(float) - m[["f1_bench", "f2_bench", "f3_bench"]].to_numpy(float))
-    fb_check[v] = {"filas con respaldo": len(b), "de 2022": int((b["week"] < C.STREAM_START).sum()),
+    fb_check[KUMO_NAMES[v]] = {"filas con respaldo": len(b), "de 2022": int((b["week"] < C.STREAM_START).sum()),
                    "de los lotes": int((b["week"] >= C.STREAM_START).sum()), "máx. |Δ| frente al benchmark": diff.max(),
                    "previsión del benchmark en esas filas": sorted(set(np.unique(m[["f1_bench", "f2_bench", "f3_bench"]])))}
     assert diff.max() == 0
 display(pd.DataFrame(fb_check).T)  # noqa: F821
 resp = pd.concat([pd.read_csv(P4 / f"kumo_{v}_respaldo.csv") for v in ("congelado", "sistema")])
-display(resp[resp["con el benchmark como respaldo"] > 0])  # noqa: F821
+display(resp[resp["con el benchmark como respaldo"] > 0].assign(variant=lambda d: d["variant"].map(KUMO_NAMES)))  # noqa: F821
 trn = pd.concat([pd.read_csv(P4 / f"kumo_{v}_entrenamientos.csv") for v in ("congelado", "sistema")], ignore_index=True)
 mse = pd.DataFrame(trn["train_mse"].map(json.loads).tolist(), columns=["época 1", "época 2", "época 3"])
-mse.index = trn["variant"] + " · " + trn["head"]
+mse.index = trn["variant"].map(KUMO_NAMES) + " · " + trn["head"]
 mse["caída época 2→3"] = 1 - mse["época 3"] / mse["época 2"]
 mse["pasos (OneCycleLR)"] = (3 * ((trn["n"] + 255) // 256)).to_numpy()
 assert (mse["época 1"] > mse["época 2"]).all() and (mse["época 2"] > mse["época 3"]).all()
@@ -1030,9 +1061,10 @@ mse.round(3)
 #   corresponde en el OneCycleLR; solo se pierde la actualización de los pasos saltados, al principio,
 #   con la tasa más baja (máx/25), de 216-927 pasos por entrenamiento. No se ha cambiado el código.
 # - **Pérdidas**: bajan en las tres épocas en los 20 entrenamientos (18 cabezas distintas: la de
-#   validación y la del lote 1 se entrenan en las dos variantes), con una caída del 5-8 % de la época 2
-#   a la 3: no se han estabilizado del todo. Las 3 épocas se fijaron antes de ejecutar
-#   (`KumoConfig.epochs`) y no se ajustan a la vista de los resultados.
+#   validación y la del lote 1 se entrenan en las dos variantes). **La cabeza no convergió del todo** en
+#   las 3 épocas fijadas a priori (`KumoConfig.epochs`): la pérdida todavía baja entre un 5 y un 8 % en la
+#   última. El resultado vale para esta configuración, no para Kumo en general. No se ajusta a la vista
+#   de los resultados; la parada temprana con la validación de 2022 queda como trabajo futuro.
 # - **Determinismo**: Kumo es determinista (semilla fija, `torch.use_deterministic_algorithms`), así que
 #   no hay semillas que promediar: una ejecución por variante. Las dos variantes entrenan la misma cabeza
 #   de validación y la misma cabeza del lote 1 con pérdidas idénticas; las previsiones de 2022 coinciden
@@ -1050,10 +1082,10 @@ mse.round(3)
 # %%
 kumo_a = {v: K.attach(fc, fe1) for v, fc in kumo_fc.items()}
 kumo_dec = {v: F.classical_decisions(a, df, fe1, extend=True) for v, a in kumo_a.items()}
-display(pd.DataFrame({f"kumo {v}": {**{f"cobertura ({m})": round(c, 3) for m, c in d["calibration"].items()},  # noqa: F821
+display(rn(pd.DataFrame({f"kumo {v}": {**{f"cobertura ({m})": round(c, 3) for m, c in d["calibration"].items()},  # noqa: F821
                                     "método": d["method"], "percentil": d["p_star"]}
-                      for v, d in kumo_dec.items()}).T)
-pd.DataFrame({f"kumo {v}": d["validation"]["cost"] for v, d in kumo_dec.items()}).round(0)
+                      for v, d in kumo_dec.items()}).T))
+rn(pd.DataFrame({f"kumo {v}": d["validation"]["cost"] for v, d in kumo_dec.items()}).round(0))
 
 # %% [markdown]
 # ### 13.3 Resultados en los 17 lotes
@@ -1070,7 +1102,7 @@ for v in kumo_a:
     by_batch[f"kumo {v} − benchmark"] = k - bench_cal
 for lo, hi, lab in ((1, 13, "lotes 1-13 (2023)"), (14, 17, "lotes 14-17 (ene-abr 2024)"), (1, 17, "lotes 1-17")):
     by_batch.loc[lab] = by_batch.loc[lo:hi].sum()
-by_batch.round(1)
+rn(by_batch.round(1))
 
 # %%
 kumo_sum = {}
@@ -1084,7 +1116,7 @@ for v in kumo_a:
         row[f"frente al mejor híbrido ({lab})"] = c - best_h.loc[lo:hi].sum()
     row["lotes por debajo del benchmark"] = f"{int((r.set_index('batch')['cost'] < bench_cal).sum())}/17"
     kumo_sum[f"kumo {v}"] = row
-pd.DataFrame(kumo_sum).round(3)
+rn(pd.DataFrame(kumo_sum).round(3))
 
 # %% [markdown]
 # ### 13.4 Tabla comparativa con todos los modelos
@@ -1092,8 +1124,37 @@ pd.DataFrame(kumo_sum).round(3)
 # El formato de la sección 8 (`table`), con todos los modelos de las fases 1-4: clásicos, híbrido de
 # retardo 1 y 3, benchmark con las mismas oportunidades, preentrenados, híbrido con pico y Kumo, con
 # 0,833 y con el percentil de validación de cada uno. Las filas con semillas son la media de 10 (con su
-# desviación); las deterministas (clásicos, benchmarks, preentrenados y Kumo), una ejecución. Se añade la
-# diferencia frente al benchmark de 3 semanas.
+# desviación de coste y de WAPE); las deterministas (clásicos, benchmarks, preentrenados y Kumo), una
+# ejecución. Se añade la diferencia frente al benchmark de 3 semanas.
+
+# %% [markdown]
+# **WAPE del híbrido.** Las tablas de costes del híbrido con el percentil de validación no guardan el
+# WAPE, pero sí están las previsiones medias de cada semilla (`production/<variante>_s<semilla>_niveles.parquet`,
+# columnas `mean` y `mean_frozen`). El percentil solo cambia el cuantílico: las versiones, las promociones y
+# el modelo de la media son los de la ejecución de producción de la misma semilla (secciones 6 y 8), así que el
+# WAPE de una variante es el mismo con 0,833 y con el percentil de validación. Se calcula por lote, como en
+# `harness.evaluate`, y se comprueba frente al WAPE de las tablas de producción.
+
+# %%
+from experiments.zoo.harness import batch_of_week  # noqa: E402
+
+wape_rows = []
+for tag, lab in (("lag1", "retardo 1"), ("lag3", "retardo 3"), ("lag3pico", "retardo 3, pico")):
+    for f in sorted(PROD.glob(f"{tag}_s*_{ENV}_niveles.parquet")):
+        seed = int(f.name.split("_s")[1].split("_")[0])
+        niv = pd.read_parquet(f)
+        r = fe1.loc[niv.index, ["week", "demand_obs"]].assign(batch=lambda d: d["week"].map(batch_of_week()))
+        for base, col in ((f"sistema ({lab})", "mean"), (f"congelado ({lab})", "mean_frozen")):
+            for b, g in r.assign(m=niv[col]).groupby("batch"):
+                wape_rows.append({"base": base, "seed": seed, "batch": b, "wape": wape(g["demand_obs"], g["m"])})
+hy_wape = pd.DataFrame(wape_rows)
+chk_w = pd.concat([pd.read_csv(f) for f in PROD.glob(f"lag*_s*_{ENV}_costes.csv")]).merge(
+    hy_wape, left_on=["model", "seed", "batch"], right_on=["base", "seed", "batch"], suffixes=("_prod", ""))
+assert len(chk_w) == len(hy_wape) and np.allclose(chk_w["wape_prod"], chk_w["wape"])
+print(f"WAPE del híbrido: {hy_wape.groupby(['base', 'seed']).ngroups} ejecuciones (variante × semilla), "
+      f"iguales a las tablas de producción (máx. |Δ| = {(chk_w['wape_prod'] - chk_w['wape']).abs().max():.1e})")
+rn(hy_wape.groupby(["base", "seed"])["wape"].mean().groupby("base").agg(["mean", "std"]).round(4))
+
 
 # %%
 def table_all(lo=1, hi=17):
@@ -1106,48 +1167,55 @@ def table_all(lo=1, hi=17):
     seeded = pd.concat([hy_res, hy3, fase3[fase3["model"].str.contains("pico")]], ignore_index=True)
     rh = seeded[seeded["batch"].between(lo, hi)]
     g = rh.groupby(["model", "seed"]).agg(**agg)
+    w = hy_wape[hy_wape["batch"].between(lo, hi)].groupby(["base", "seed"])["wape"].mean()
+    g["wape"] = [w[(m.split(" (p ")[0], s)] for m, s in g.index]   # misma media que el resto de filas
     h = g.groupby("model").mean()
     h["± (semillas)"] = g.groupby("model")["coste"].std()
+    h["± wape (semillas)"] = g.groupby("model")["wape"].std()
     ref = pd.concat([res_pub, res_b3])
     ref = ref[ref["batch"].between(lo, hi)].groupby("model").agg(**agg)
     ref.index = [f"{m} (publicado)" if m in ("sistema", "congelado") else m for m in ref.index]
     out = pd.concat([h, t, ref]).sort_values("coste")
+    out = out[["coste", "almacenaje", "roturas", "cobertura", "S_y3", "wape", "± wape (semillas)", "± (semillas)"]]
     out["frente al benchmark"] = out["coste"] - ref.loc["benchmark", "coste"]
     out["frente al benchmark 3 semanas"] = out["coste"] - bench_cal.loc[lo:hi].sum()
     return out
 
 
 print("Lotes 1-17")
-display(table_all().round(3))  # noqa: F821
+display(rn(table_all().round(3)))  # noqa: F821
 
 # %%
 print("Lotes 14-17 (enero-abril de 2024)")
-display(table_all(14, 17).round(3))  # noqa: F821
+display(rn(table_all(14, 17).round(3)))  # noqa: F821
 print("Lotes 1-13")
-display(table_all(1, 13).round(3))  # noqa: F821
+display(rn(table_all(1, 13).round(3)))  # noqa: F821
 
 # %% [markdown]
 # **Lectura de la fase 4**
 #
 # - **Decisión de validación**: método (b) (cobertura 0,757 con 0,833) y percentil **0,75** en las dos
 #   variantes (la misma cabeza de validación).
-# - **Coste en los 17 lotes**: Kumo congelado **65.617,6 €** (WAPE 0,624) y Kumo sistema **67.211,6 €**
-#   (WAPE 0,610). Frente al benchmark de 3 semanas (51.823 €): **+13.794,6 €** (+26,6 %) y **+15.388,6 €**
-#   (+29,7 %); frente al mejor híbrido (retardo 3, p 0,65, 52.227 € de media): +13.390 € y +14.984 €.
+# - **Coste en los 17 lotes**: Kumo (cabeza fija) **65.617,6 €** (WAPE 0,624) y Kumo (cabeza
+#   reentrenada por lote) **67.211,6 €** (WAPE 0,610). Frente al benchmark de 3 semanas (51.823 €): **+13.794,6 €** (+26,6 %) y **+15.388,6 €**
+#   (+29,7 %); frente al mejor híbrido (reentreno por lote, retardo 3, p 0,65, 52.227 € de media):
+#   +13.390 € y +14.984 €.
 #   Solo bajan del benchmark en 1 de los 17 lotes (el 5).
-# - **Por periodos**: en 2023 (lotes 1-13), +8.739,8 € (congelado) y +8.338,8 € (sistema) frente al
-#   benchmark; en enero-abril de 2024 (lotes 14-17), +5.054,8 € y +7.049,8 €.
+# - **Por periodos**: en 2023 (lotes 1-13), +8.739,8 € (cabeza fija) y +8.338,8 € (cabeza reentrenada)
+#   frente al benchmark; en enero-abril de 2024 (lotes 14-17), +5.054,8 € y +7.049,8 €.
 # - **Por qué**: sobra stock. Con 0,75 el nivel objetivo es ~1,6 veces la demanda real de 3 semanas y cubre
 #   el 81-82 % de las filas (el híbrido con 0,65: 1,13 y 68 %); el almacenaje es más del doble que el del
-#   benchmark de 3 semanas. La previsión media tampoco es buena: WAPE 0,61-0,62, peor que el híbrido y los
-#   preentrenados (0,544-0,56) y al nivel de los clásicos.
-# - **Reentrenar la cabeza no ayuda**: el sistema cuesta 1.594 € más que el congelado (−401 € en 2023 y
-#   +1.995 € en enero-abril). Es una sola ejecución por variante (determinista), sin una medida de ruido
+#   benchmark de 3 semanas. La previsión media tampoco es buena: WAPE 0,61-0,62, peor que el híbrido
+#   (0,551-0,578 según la variante, ± 0,001-0,003 entre semillas) y los preentrenados (0,544-0,548), y al
+#   nivel de los clásicos.
+# - **Reentrenar la cabeza no ayuda**: la cabeza reentrenada por lote cuesta 1.594 € más que la fija
+#   (−401 € en 2023 y +1.995 € en enero-abril). Es una sola ejecución por variante (determinista), sin una medida de ruido
 #   como la de las semillas del híbrido.
 # - **Posición**: con su percentil de validación, Kumo queda por detrás del benchmark, de todos los
-#   híbridos, de los preentrenados zero-shot y de Croston SBA y TSB; solo ETS cuesta más.
+#   híbridos, de los preentrenados zero-shot y de Croston SBA y TSB; solo ETS cuesta más. Con la
+#   salvedad de la convergencia: es el resultado de esta configuración (3 épocas, sin parada temprana).
 
 # %%
-res_pub.to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
-res_mac.to_csv(ROOT / "experiments" / "cache" / "fase0_mac.csv", index=False)
-res_b3.to_csv(ROOT / "experiments" / "cache" / "benchmark_t3.csv", index=False)
+rn(res_pub).to_csv(ROOT / "experiments" / "cache" / "fase0_publicadas.csv", index=False)
+rn(res_mac).to_csv(ROOT / "experiments" / "cache" / "fase0_mac.csv", index=False)
+rn(res_b3).to_csv(ROOT / "experiments" / "cache" / "benchmark_t3.csv", index=False)
