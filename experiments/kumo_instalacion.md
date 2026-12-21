@@ -117,7 +117,7 @@ Los pesos de MOMENT-1-large (AutonLab) se descargan de Hugging Face la primera v
 git clone <este repositorio> && cd retail-replenishment-mlops
 git checkout comparativa-modelos
 pip install -r requirements-kumo.txt     # resto de dependencias (pandas < 3, mlflow, prophet…)
-# Copiar los datos de VN2 a data/raw/vn2 (los mismos ficheros que en el Mac)
+# Los datos de VN2 (v1.0.1, CC BY 4.0) vienen con el repositorio en data/raw/vn2: no hay que copiarlos
 ```
 
 ## 6. Ejecución (en este orden)
@@ -223,7 +223,6 @@ del driver en el paso 0.
 ```bash
 cd ~/repos/retail-replenishment-mlops
 git push -u origin comparativa-modelos                       # la rama aún no está en GitHub
-scp -r data/raw/vn2 <usuario>@<pc>:~/vn2-datos               # datos de VN2 (4 MB; no están en git)
 ```
 
 **En el PC (Linux, bash)**
@@ -261,7 +260,6 @@ git clone https://github.com/mikel-ao/retail-replenishment-mlops.git
 cd ~/src/retail-replenishment-mlops
 git checkout comparativa-modelos
 pip install -r requirements-kumo.txt
-mkdir -p data/raw && cp -r ~/vn2-datos data/raw/vn2
 python -m pytest -q tests/test_zoo_protocol.py               # tests del protocolo y de Kumo (sin modelo)
 
 # Paso 6: ejecución, en este orden (cada paso, solo si el anterior ha ido bien)
