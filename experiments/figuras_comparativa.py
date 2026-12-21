@@ -75,6 +75,26 @@ MODELS["congelado (publicado)"] = ("híbrido (sin reentreno), publicado", "este 
                                    "Hybrid · no retraining · published")
 HYBRID_NOTE = "Hybrid = Prophet + XGBoost model of this work."
 
+# Arquitectura de cada modelo, por nombre interno (o por su prefijo: híbrido, benchmark, Kumo)
+ARCHITECTURE = {
+    "benchmark": "media móvil × factor estacional",
+    "croston_sba": "suavizado exponencial (demanda intermitente)",
+    "tsb": "suavizado exponencial (demanda intermitente)",
+    "ets": "suavizado exponencial (espacio de estados)",
+    "seasonal_naive": "ingenuo estacional",
+    "sistema": "árboles de gradiente (XGBoost) + Prophet",
+    "congelado": "árboles de gradiente (XGBoost) + Prophet",
+    "chronos2": "transformer (encoder)",
+    "chronos2_cov": "transformer (encoder)",
+    "tirex": "xLSTM",
+    "timesfm25": "transformer (decoder)",
+    "kumo": "transformer (encoder MOMENT, congelado) + cabeza",
+}
+
+
+def architecture(base: str) -> str:
+    return ARCHITECTURE.get(base) or ARCHITECTURE[base.split()[0]]
+
 BEST_HYBRID = "sistema (retardo 3) (p validación)"
 CALIBRATED = "benchmark (3 semanas)"
 
@@ -136,7 +156,8 @@ def build_table(ns: dict) -> pd.DataFrame:
             p = np.nan
         seeded = not np.isnan(r["± (semillas)"])
         rows.append({
-            "modelo": modelo, "empresa_u_origen": empresa, "tipo": TYPES[tipo][0], "percentil_criterio": criterio,
+            "modelo": modelo, "empresa_u_origen": empresa, "tipo": TYPES[tipo][0],
+            "arquitectura": architecture(base), "percentil_criterio": criterio,
             "percentil": round(p, 4) if not np.isnan(p) else np.nan,
             "coste_lotes_1_17": r["coste"], "coste_sd_semillas": r["± (semillas)"],
             "coste_lotes_1_13": early.loc[name, "coste"], "coste_lotes_14_17": late.loc[name, "coste"],
@@ -197,7 +218,7 @@ def save(fig, name: str) -> list[Path]:
             ax.set_title("", loc="left")
     if fig._suptitle is not None:
         fig._suptitle.set_text("")
-    fig.savefig(paths[0])
+    fig.savefig(paths[0], metadata={"CreationDate": None})   # sin fecha: mismo PDF si no cambian los datos
     plt.close(fig)
     return paths
 
@@ -452,8 +473,9 @@ def readme_table(tab: pd.DataFrame) -> str:
             "timesfm25 (p validación)", "tirex (p validación)", "croston_sba (p validación)",
             "kumo congelado (p validación)", "kumo sistema (p validación)"]
     t = tab.set_index("_id").loc[keep]
-    lines = ["| Modelo | Empresa u origen | Tipo | Percentil | Coste 17 lotes (€) | Lotes 1–13 | Lotes 14–17 | WAPE |",
-             "|---|---|---|---|---:|---:|---:|---:|"]
+    lines = ["| Modelo | Empresa u origen | Tipo | Arquitectura | Percentil | Coste 17 lotes (€) | Lotes 1–13 "
+             "| Lotes 14–17 | WAPE |",
+             "|---|---|---|---|---|---:|---:|---:|---:|"]
     def es(x, fmt=",.0f"):
         return format(x, fmt).replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -462,7 +484,8 @@ def readme_table(tab: pd.DataFrame) -> str:
         cost = es(r["coste_lotes_1_17"])
         if r["n_semillas"] > 1:
             cost += f" ± {es(r['coste_sd_semillas'])}"
-        lines.append(f"| {r['modelo']} | {r['empresa_u_origen']} | {r['tipo']} | {p} | {cost} | "
+        lines.append(f"| {r['modelo']} | {r['empresa_u_origen']} | {r['tipo']} | {r['arquitectura']} | {p} | "
+                     f"{cost} | "
                      f"{es(r['coste_lotes_1_13'])} | {es(r['coste_lotes_14_17'])} | {es(r['wape'], '.3f')} |")
     return "\n".join(lines)
 

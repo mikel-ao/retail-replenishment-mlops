@@ -1,236 +1,210 @@
-# Reposición de stock con MLOps (VN2)
+# Retrained tabular ML vs. time-series foundation models for weekly stock replenishment (VN2)
 
-Sistema de **previsión de demanda semanal y pedidos de reposición** para 599 combinaciones de tienda × producto,
-con el ciclo completo de MLOps: entrenamiento, registro de modelos, orquestación, servicio por API,
-monitorización de deriva y reentrenamiento automático, y CI/CD.
+A comparison, measured in euros, of a tabular ML model retrained per batch (Prophet + XGBoost) against
+pretrained time-series foundation models (Chronos-2 from Amazon, TimesFM from Google, TiRex from NXAI and Kumo
+from NVIDIA), with classical statistical methods and the VN2 benchmark rule as references, inside a complete
+MLOps system for weekly replenishment (599 series).
 
-> Práctica del curso de Data Engineering (Laner, 2026). Datos: [VN2 Inventory Planning Challenge](https://doi.org/10.5281/zenodo.23265416), de Nicolas Vandeput (SupChains) (CC BY 4.0).
-
-**El problema de negocio.** Cada lunes, cada tienda decide cuánto pedir de cada producto. El pedido llega dos
-semanas después. Si se pide de menos, se pierden ventas (1 € por unidad); si se pide de más, el stock sobrante
-cuesta 0,20 € por unidad y semana. El sistema propone cada pedido y vigila que el modelo que lo calcula no se
-degrade con el tiempo.
-
-![Panel de Grafana](docs/img/grafana_dashboard.png)
+> Notebooks, code comments and the course report (docs/memoria) are in Spanish.
 
 ---
 
-## Arquitectura
+## Key results
+
+**Question: retrained tabular ML or time-series foundation models?** Same simulator, same information at
+order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
+
+- **The ordering policy weighs more than any model.** Choosing the target percentile on the 2022 validation
+  (0.65 instead of the single-period critical ratio 0.833) saves about **€8,600** on the tabular model, more
+  than any change of model.
+- **With the calibrated policy, tabular ML beats the foundation models**: €52,227 ± 198 (mean ± s.d. over 10
+  seeds) against €57,761–61,271 for the zero-shot models (**€5,500–9,000** more) and €65,618–67,212 for Kumo.
+- **The calibrated rule beats both.** The VN2 benchmark with its weeks of cover chosen on the same validation
+  costs €51,823: **~0.8 % less** than tabular ML (mean of 10 seeds; 1.1 % less than the production run, seed
+  42) and 11–30 % less than the foundation models.
+- **The best WAPE does not give the lowest cost.** The zero-shot foundation models have the best mean forecast
+  (WAPE 0.544–0.548 vs. 0.563), but cost more: the cost is decided by the quantile of 3-week demand.
+- **Production goes from €59,453 to €52,409** with the validated percentile and all models trained in one
+  environment.
+
+![The ordering policy weighs more than the model](docs/img/comparativa/b_politica_frente_a_modelo.png)
+
+---
+
+## The problem
+
+Data: the VN2 Inventory Planning Challenge (Vandeput, 2025), weekly sales of 599 store × product series with
+anonymized products and stores, from April 2021 to June 2024.
+
+- **Costs**: €1 per unit of lost sales (shortage) and €0.20 per unit and week of stock left on hand at the end
+  of the week (holding).
+- **Timing**: the order for week *k* is placed before week *k*, with sales known up to week *k−1*, and arrives
+  at the start of week *k+2* (2 weeks of lead time). The next order arrives in *k+3*, so stock on hand plus
+  stock in transit must cover the demand of weeks *k*, *k+1* and *k+2*.
+- **Policy (order-up-to)**: order = max(0, *S_k* − on hand − in transit), where the target level *S_k* is a
+  percentile of the demand of the next 3 weeks.
+- **Censored demand**: in weeks without stock, sales are not demand. Those weeks are excluded from targets and
+  metrics instead of being treated as zero demand.
+
+The cost simulator (`src/retail/policy.py`) reproduces the official VN2 result of the benchmark orders
+(€4,334.0, `tests/test_policy.py`).
+
+---
+
+## What was compared
+
+| Type | Model | Origin | Architecture |
+|---|---|---|---|
+| Rule | VN2 benchmark: 13-week moving average × seasonal factor, 4 weeks of cover | SupChains (VN2) | moving average × seasonal factor |
+| Classical | Croston SBA | Syntetos & Boylan (2005) | exponential smoothing (intermittent demand) |
+| Classical | TSB | Teunter et al. (2011) | exponential smoothing (intermittent demand) |
+| Classical | AutoETS | Hyndman et al. (2002) | exponential smoothing (state space) |
+| Classical | Seasonal naive (52 weeks) | — | seasonal naive |
+| Tabular ML | Hybrid Prophet + XGBoost, retrained per batch or frozen | this work, after Elorza et al. (2026) | gradient-boosted trees (XGBoost) + Prophet |
+| Time-series foundation model, zero-shot | Chronos-2 (with and without covariates) | Amazon | transformer (encoder) |
+| Time-series foundation model, zero-shot | TimesFM 2.5 | Google | transformer (decoder) |
+| Time-series foundation model, zero-shot | TiRex | NXAI | xLSTM |
+| Time-series foundation model, trained head | Kumo Forecast (fixed head or retrained per batch) | NVIDIA | transformer (frozen MOMENT encoder) + head |
+
+The classical models are run with statsforecast. **Protocol** (code in `experiments/zoo/`):
+
+1. **Information up to *t−1***: every model orders with the sales known up to the previous week (the VN2 rule)
+   and forecasts weeks *t*, *t+1* and *t+2*.
+2. **Censored demand as NaN**: stock-out weeks enter the context as missing values (or masked), not as zeros.
+   statsforecast does not accept gaps, so for the classical models they are imputed with the mean of the
+   previous 8 in-stock weeks.
+3. **Percentile chosen only on the 2022 validation** (12 order weeks, 10 Oct – 26 Dec 2022) and fixed before
+   looking at the 17 batches. The benchmark gets the same opportunity: it chooses its weeks of cover (3
+   instead of 4: the "calibrated benchmark").
+4. **10 seeds for the models with randomness** (the hybrid), all trained in the same environment (the Airflow
+   image). The other models are deterministic.
+5. **The same simulator for all**, checked to the cent against the published costs. Each hybrid variant
+   repeats the production rules of `pipeline.py` (monitoring, retraining, duels and promotions).
+
+Details (percentile aggregation, covariates, validation curves, extra variants): [docs/comparison.md](docs/comparison.md).
+
+---
+
+## Results
+
+Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full table, also with percentile
+0.833 for every model: [`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv).
+
+| Model | Type | Percentile | Cost, 17 batches | Batches 1–13 (2023) | Batches 14–17 (Jan–Apr 2024) | WAPE |
+|---|---|---|---:|---:|---:|---:|
+| VN2 benchmark, 3 weeks of cover (calibrated) | rule | — | 51,823 | 41,639 | 10,184 | 0.584 |
+| Hybrid, retrained per batch, lag 3 | tabular ML | 0.65 | 52,227 ± 198 | 41,362 | 10,865 | 0.563 |
+| Hybrid, retrained per batch, lag 1 | tabular ML | 0.65 | 52,543 ± 381 | 41,621 | 10,922 | 0.551 |
+| VN2 benchmark + quantile | rule | 0.55 | 53,527 | 42,752 | 10,775 | 0.584 |
+| Hybrid, no retraining, lag 3 | tabular ML | 0.65 | 54,142 ± 358 | 42,218 | 11,923 | 0.575 |
+| Chronos-2 + covariates | foundation, zero-shot | 0.70 | 57,761 | 43,709 | 14,052 | 0.544 |
+| VN2 benchmark, 4 weeks of cover (published) | rule | — | 57,870 | 46,003 | 11,868 | 0.584 |
+| Hybrid, retrained per batch (published run) | tabular ML | 0.833 | 59,453 | 44,794 | 14,659 | 0.560 |
+| Chronos-2 | foundation, zero-shot | 0.70 | 60,158 | 46,698 | 13,460 | 0.548 |
+| TimesFM 2.5 | foundation, zero-shot | 0.75 | 61,251 | 48,066 | 13,185 | 0.546 |
+| TiRex | foundation, zero-shot | 0.70 | 61,271 | 47,217 | 14,054 | 0.548 |
+| Croston SBA | classical | 0.70 | 62,648 | 47,638 | 15,009 | 0.600 |
+| Kumo, fixed head | foundation, trained head | 0.75 | 65,618 | 50,379 | 15,239 | 0.624 |
+| Kumo, head retrained per batch | foundation, trained head | 0.75 | 67,212 | 49,978 | 17,234 | 0.610 |
+
+![Cost with the percentile chosen on 2022 validation](docs/img/comparativa/a_coste_por_modelo.png)
+
+![Forecast accuracy does not decide the cost](docs/img/comparativa/c_wape_frente_a_coste.png)
+
+- The hybrid does not beat the calibrated benchmark with any of the 10 seeds (best seed: €51,874). It is
+  cheaper in 2023 (batches 1–13) and more expensive in January–April 2024 (batches 14–17).
+- **Kumo** is behind the benchmark, the hybrids and the zero-shot models. Its head was undertrained (3 epochs
+  fixed a priori, with the training loss still falling 5–8 % in the last one), so the result holds for this
+  configuration, not for Kumo in general.
+
+Analysis: [notebook 05](notebooks/05_comparativa_modelos.ipynb). Figures (a)–(f), in PDF and PNG, are in
+`docs/img/comparativa/` and are generated with `python experiments/figuras_comparativa.py`.
+
+---
+
+## Production system
+
+The hybrid runs in a complete MLOps loop. GitHub Actions deploys **the code**; Airflow retrains and deploys
+**the model**.
 
 ```mermaid
 flowchart LR
-    subgraph Airflow["Airflow (orquestación)"]
+    subgraph Airflow["Airflow (orchestration)"]
         I[vn2_ingesta] --> M[vn2_monitorizacion]
-        M -- "deriva o error alto" --> E[vn2_entrenamiento]
-        E -- "el challenger gana" --> D[vn2_despliegue]
+        M -- "drift or high error" --> E[vn2_entrenamiento]
+        E -- "challenger wins" --> D[vn2_despliegue]
     end
-    D -- "@champion" --> MLF[(MLflow<br/>registro de modelos)]
-    MLF --- S3[(MinIO<br/>artefactos)]
-    I & M --> PG[(Postgres<br/>monitorización)]
+    D -- "@champion" --> MLF[(MLflow<br/>model registry)]
+    MLF --- S3[(MinIO<br/>artifacts)]
+    I & M --> PG[(Postgres<br/>monitoring)]
     D -- "/reload" --> API[FastAPI]
     MLF --> API
     API --> FE[Streamlit]
     PG --> G[Grafana]
 ```
 
-| Pieza | Herramienta | Puerto local |
+| Component | Tool | Local port |
 |---|---|---|
-| Orquestación | Airflow 3.4 | [8080](http://localhost:8080) |
-| Registro y seguimiento de modelos | MLflow 3.18 | [5001](http://localhost:5001) |
-| Data lake (artefactos) | MinIO | [9001](http://localhost:9001) |
-| Data warehouse (monitorización) | Postgres 17 | 5432 |
-| Servicio del modelo | FastAPI | [9696/docs](http://localhost:9696/docs) |
-| Monitorización | Grafana + Evidently | [3000](http://localhost:3000) |
+| Orchestration | Airflow 3.4 | [8080](http://localhost:8080) |
+| Model registry and tracking | MLflow 3.18 | [5001](http://localhost:5001) |
+| Data lake (artifacts) | MinIO | [9001](http://localhost:9001) |
+| Data warehouse (monitoring) | Postgres 17 | 5432 |
+| Model serving | FastAPI | [9696/docs](http://localhost:9696/docs) |
+| Monitoring | Grafana + Evidently | [3000](http://localhost:3000) |
 | Frontend | Streamlit | [8501](http://localhost:8501) |
 | CI/CD | GitHub Actions | — |
 
-Todo corre con Docker Compose en un portátil de 8 GB (Docker Desktop con 6 GB).
+Everything runs with Docker Compose on an 8 GB laptop (Docker Desktop with 6 GB).
+
+- **Model**: Prophet, fitted per department group on aggregated demand, gives trend and yearly seasonality as
+  features; XGBoost (Tweedie) forecasts the weekly mean of each series; a quantile XGBoost forecasts the target
+  level, the **0.65 percentile** of 3-week demand (`QUANTILE_ALPHA` in `src/retail/config.py`). Row features
+  use data up to *t−3* (`tests/test_features.py`).
+- **Simulated production**: the model is trained on data up to 26-12-2022; the rest arrives as 17 batches of
+  4 weeks, one Airflow run each (`vn2_ingesta`, catchup).
+- **Monitoring** per batch: WAPE of `@champion` and of a never-retrained copy (`@frozen`), Evidently drift
+  (Jensen-Shannon distance on 5 features), data-quality checks and simulated order costs, in Postgres and
+  Grafana. Retraining is triggered if WAPE exceeds the reference by 10 % or if at least 30 % of the features
+  drift.
+- **Challenger/champion duel**: the challenger is trained without the last 2 weeks of the batch and both are
+  compared on those weeks; it is promoted only if it is at least 1 % better, then retrained on the full batch,
+  registered as `@champion` and reloaded by the API.
+- **CI/CD** (`.github/workflows/pipeline.yml`): CI (ruff, pytest, image build) on every push to `main` and
+  every pull request, on GitHub runners. CD (update, rebuild and smoke test on a self-hosted runner) **only
+  manual** (`workflow_dispatch` on `main`).
+
+Latest run (percentile 0.65, everything trained inside the Airflow container): €52,409, against €54,642 for
+the frozen model, €57,870 for the published VN2 benchmark and €51,823 for the calibrated one; 8 promotions.
+
+More: [docs/production.md](docs/production.md) (run results, monitoring, CI/CD set-up, repository layout,
+future work) and [docs/explainability.md](docs/explainability.md) (SHAP).
+
+![Grafana dashboard](docs/img/grafana_dashboard.png)
 
 ---
 
-## El modelo
+## How the project evolved
 
-**Híbrido Prophet + XGBoost**, siguiendo a Elorza, Segura y Castellano (2026)[^1]:
-
-- **Prophet**, ajustado por grupo de departamento sobre la demanda agregada, extrae la tendencia y la
-  estacionalidad anual. Sus componentes entran como variables en XGBoost.
-- **XGBoost (Tweedie)** prevé la demanda media semanal de cada serie con retardos, medias móviles, la
-  proporción de semanas sin ventas o sin stock y la jerarquía de producto y tienda.
-- **XGBoost cuantílico** prevé el percentil **0,65** de la demanda de las próximas 3 semanas
-  (`QUANTILE_ALPHA` en `src/retail/config.py`). El ratio crítico de manual, 1 / (1 + 0,2) ≈ 0,83, supone que
-  una unidad sobrante paga almacenaje una sola semana; en VN2 se queda de media unas 2 semanas en la
-  estantería, así que el percentil se eligió por coste en la validación de 2022 (ver
-  [comparativa](#comparativa-de-modelos)).
-
-**Pedido = nivel objetivo (percentil 0,65 a 3 semanas) − stock en tienda − stock en camino**, sin bajar de 0.
-
-Dos decisiones de diseño importantes:
-
-- **Demanda censurada.** Cuando una tienda se queda sin stock, sus ventas no son su demanda. Esas semanas se
-  excluyen del objetivo y de las métricas, en lugar de tratarlas como demanda cero.
-- **Sin fuga de información.** Todas las variables por fila usan datos de hace 3 semanas o más, y hay un test
-  que lo comprueba (`tests/test_features.py`). Es una elección conservadora: las reglas de VN2 permiten usar
-  las ventas hasta la semana anterior (retardo 1), y eso no sería fuga de información. Se probó en la
-  comparativa y no mejora el coste.
+1. It started as the MLOps project of a Data Engineering course, built around the hybrid Prophet + XGBoost
+   model with the critical ratio 1 / (1 + 0.2) ≈ 0.833 as target percentile.
+2. The model comparison (notebook 05) was added afterwards.
+3. The comparison exposed an error in the policy: a single-period critical ratio applied to a 3-week target,
+   while a surplus unit stays on the shelf about 2 weeks. Choosing the percentile on the 2022 validation
+   (0.65) saves about €8,600; production now uses it (`QUANTILE_ALPHA`).
+4. The published run mixed environments: version 1 was trained on the Mac (xgboost 3.4.2) and later versions
+   in the Airflow container (Linux, xgboost 3.2.0). With the same code, data and seed, the platform moved the
+   cost by thousands of euros (€56,975 all on the Mac vs. €60,076 all on Linux, at 0.833). Training now runs
+   only in the container, with xgboost pinned to 3.2.0 in `docker/airflow.dockerfile`.
+5. Using sales up to *t−1* (lag 1) is legitimate under the VN2 rules, but does not improve the cost (+€316 ±
+   455 at the validated percentile, within seed noise).
+6. The published results (percentile 0.833, €59,453, 9 promotions) are archived in
+   [`docs/export/v1_p0833/`](docs/export/v1_p0833/).
 
 ---
 
-## Producción simulada
+## How to run
 
-Los datos van de abril de 2021 a junio de 2024. El modelo se entrena con datos hasta el 26-12-2022 y el resto
-se reproduce como si llegara en producción: **17 lotes de 4 semanas** (de enero de 2023 a abril de 2024),
-uno por ejecución de Airflow.
-
-En cada lote:
-
-1. **Ingesta.** Se registran las ventas reales y las previsiones del modelo en producción (`@champion`) y de
-   una copia que nunca se reentrena (`@frozen`), que sirve de referencia.
-2. **Monitorización.** Se calcula el error (WAPE) y la deriva de los datos con Evidently (distancia de
-   Jensen-Shannon en 5 variables) y se simulan los costes de los pedidos.
-3. **Decisión.** Se reentrena si el error supera en un 10 % el de referencia o si derivan al menos el 30 %
-   de las variables. Si fallan las comprobaciones de calidad de los datos, se da la alerta y no se entrena.
-4. **Duelo.** Se entrena un challenger sin las 2 últimas semanas del lote y se enfrenta al champion en esas
-   2 semanas. Solo se promociona si mejora al menos un 1 %.
-5. **Despliegue.** El ganador se reentrena con el lote completo, se registra como `@champion` y la API lo
-   recarga sin reiniciarse.
-
----
-
-## Resultados
-
-Ejecución completa de los 17 lotes en Airflow con el percentil 0,65, todo dentro del contenedor (Linux aarch64,
-xgboost 3.2.0). La ejecución publicada anterior, con el percentil 0,833, está archivada en
-[`docs/export/v1_p0833/`](docs/export/v1_p0833/).
-
-| Coste (€) | Sistema (con reentrenamiento) | Modelo congelado | Benchmark de VN2 (4 semanas) | Benchmark calibrado (3 semanas) |
-|---|---:|---:|---:|---:|
-| 17 lotes | **52.409** | 54.642 | 57.870 | 51.823 |
-| Lotes 1–13 (2023) | 41.530 | 42.519 | 46.003 | 41.639 |
-| Lotes 14–17 (enero–abril de 2024) | 10.879 | 12.123 | 11.868 | 10.184 |
-
-- **Sistema frente a congelado**: 2.233 € menos y mejor WAPE (0,562 frente a 0,580; mejor en 14 de 17 lotes,
-  y en los otros 2 sirve el mismo modelo). Hubo **8 promociones** de modelo (9 en la ejecución publicada: la
-  del lote 1 ahora no mejora el 1 % exigido).
-- **Frente al benchmark oficial de VN2** (media móvil de 13 semanas con factor estacional y 4 semanas de
-  cobertura), el sistema es 5.461 € más barato, también en enero–abril de 2024.
-- **Frente al benchmark calibrado** (el mismo benchmark con sus semanas de cobertura elegidas en la validación
-  de 2022, 3 en lugar de 4), el sistema pierde: un **1,1 %** (586 €) esta ejecución de producción (semilla
-  42) y un **~0,8 %** (404 €) la media de 10 semillas de la comparativa (52.227 ± 198 €). Gana en 2023 y
-  pierde en enero–abril de 2024.
-
-Lo que se aprendió al pasar de la ejecución publicada (59.453 €) a esta:
-
-- **El percentil es lo que más pesa.** Pasar de 0,833 al 0,65 de la validación baja el coste del híbrido unos
-  **8.600 €** (10 semillas), mucho más que cualquier cambio de modelo.
-- **La ejecución publicada mezclaba entornos**: la versión 1 se entrenó en el Mac (xgboost 3.4.2) y las
-  demás en el contenedor de Airflow (Linux, xgboost 3.2.0). Con el mismo código, los mismos datos y la misma
-  semilla, la plataforma movía el coste del sistema en miles de euros (de 56.975 € todo en el Mac a 60.076 €
-  todo en Linux, con 0,833). Ahora todo se entrena en el contenedor y la imagen fija xgboost 3.2.0.
-- **Reentrenar aporta 1.450–1.900 €** frente al modelo congelado con el percentil de validación (según el
-  retardo; mejora con las 10 semillas).
-- **Usar las ventas hasta la semana anterior (retardo 1)** es legítimo, pero no mejora: +316 ± 455 € con el
-  percentil de validación, dentro del ruido entre semillas.
-
-Las alarmas vigilan el error y la deriva, no el coste. El exceso de stock de enero de 2024 de la ejecución
-publicada, que explica el [análisis con SHAP](#explicabilidad-shap), lo resolvía casi todo el percentil:
-en los lotes 14-17 el coste baja de 14.659 € a 10.879 €.
-
----
-
-## Explicabilidad (SHAP)
-
-`notebooks/04_shap.ipynb` explica los dos XGBoost con SHAP (TreeSHAP exacto, contrastado con el de XGBoost).
-El análisis global usa el champion inicial sobre los 17 lotes, que nunca vio; el de enero de 2024, el
-champion que estaba en producción entonces (v9), para no explicar enero con un modelo que ya lo había visto.
-Corresponde a la ejecución publicada (percentil 0,833, `docs/export/v1_p0833/`).
-
-![Peso de cada familia de variables](docs/img/shap_familias.png)
-
-- **Las medias móviles mandan**: son más del 40 % del total de |SHAP| en el modelo de la media y más de la
-  mitad (56 %) en el del nivel objetivo. El pedido depende sobre todo del nivel reciente de cada serie.
-- **Prophet pesa poco**: un 12 % en la media y un 9 % en el nivel objetivo. El modelo lo usa, pero en la
-  validación no mejoró el error de XGBoost solo, y con menos de dos años de historia su estacionalidad anual
-  está poco identificada.
-- **Enero de 2024**: el nivel objetivo fue en total más de un 50 % mayor que la demanda real de las 3 semanas
-  (en torno al 22 % en diciembre y al 30 % en febrero), y cubrió la demanda el 86 % de las veces en lugar del
-  83 % previsto.
-- **El exceso viene de variables que aún reflejan diciembre.** En el 10 % de casos con más exceso, las medias
-  móviles suben el nivel objetivo unas 30 uds. sobre la base; el calendario lo baja menos de 2.
-- **Prophet prevé el final de la temporada una o dos semanas tarde**: el 1 de enero todavía empuja el nivel
-  objetivo hacia arriba (entre 30 y 50 uds. en las tres series con más exceso) y solo corrige a partir del 8.
-
-![Enero de 2024: qué sube el nivel objetivo](docs/img/shap_enero2024.png)
-
----
-
-## Comparativa de modelos
-
-`notebooks/05_comparativa_modelos.ipynb` ([cuaderno 05](notebooks/05_comparativa_modelos.ipynb)) compara el
-híbrido con otros modelos de previsión usando el mismo simulador, la misma política de pedidos y los mismos 17
-lotes: el benchmark de VN2, modelos clásicos de demanda intermitente (Croston SBA, TSB, ETS y estacional
-ingenua; implementados con el paquete statsforecast, de Nixtla), modelos preentrenados zero-shot (Chronos-2,
-TiRex y TimesFM 2.5) y Kumo Forecast (encoder preentrenado congelado con una cabeza entrenada con VN2).
-
-**Protocolo**
-
-- **Misma información al pedir**: ventas hasta la semana anterior (regla de VN2), mismo nivel objetivo de 3
-  semanas y mismo simulador de costes, comprobado al céntimo frente a los costes publicados.
-- **Las decisiones se toman en la validación de 2022** (12 semanas, de octubre a diciembre) y se fijan antes de
-  mirar los lotes: el percentil del nivel objetivo de cada modelo y, en el benchmark, sus semanas de cobertura.
-- **Mismas oportunidades para el benchmark**: también elige en la validación sus semanas de cobertura (3 en
-  lugar de 4); es el «benchmark calibrado».
-- **Ruido**: el híbrido se repite con 10 semillas, todo entrenado en el mismo entorno (imagen de Airflow);
-  los demás modelos son deterministas.
-- **Producción simulada con las mismas reglas** que `pipeline.py`: cada variante decide sus reentrenamientos y
-  promociones.
-
-Resumen (coste en euros; con semillas, media ± desviación de 10; tabla completa en
-[`docs/export/comparativa_modelos.csv`](docs/export/comparativa_modelos.csv)):
-
-| Modelo | Empresa u origen | Tipo | Percentil | Coste 17 lotes (€) | Lotes 1–13 | Lotes 14–17 | WAPE |
-|---|---|---|---|---:|---:|---:|---:|
-| benchmark calibrado (3 semanas de cobertura) | SupChains (VN2) | regla | — | 51.823 | 41.639 | 10.184 | 0,584 |
-| híbrido (reentreno por lote), retardo 3 | este trabajo | ML tabular | 0,65 | 52.227 ± 198 | 41.362 | 10.865 | 0,563 |
-| híbrido (reentreno por lote), retardo 1 | este trabajo | ML tabular | 0,65 | 52.543 ± 381 | 41.621 | 10.922 | 0,551 |
-| híbrido (sin reentreno), retardo 3 | este trabajo | ML tabular | 0,65 | 54.142 ± 358 | 42.218 | 11.923 | 0,575 |
-| benchmark + percentil | SupChains (VN2) | regla | 0,55 | 53.527 | 42.752 | 10.775 | 0,584 |
-| Chronos-2 con covariables | Amazon | preentrenado zero-shot | 0,70 | 57.761 | 43.709 | 14.052 | 0,544 |
-| benchmark publicado (4 semanas de cobertura) | SupChains (VN2) | regla | — | 57.870 | 46.003 | 11.868 | 0,584 |
-| híbrido (reentreno por lote), publicado | este trabajo | ML tabular | 0,833 | 59.453 | 44.794 | 14.659 | 0,560 |
-| Chronos-2 | Amazon | preentrenado zero-shot | 0,70 | 60.158 | 46.698 | 13.460 | 0,548 |
-| TimesFM 2.5 | Google | preentrenado zero-shot | 0,75 | 61.251 | 48.066 | 13.185 | 0,546 |
-| TiRex | NXAI | preentrenado zero-shot | 0,70 | 61.271 | 47.217 | 14.054 | 0,548 |
-| Croston SBA | Syntetos & Boylan (2005) | clásico | 0,70 | 62.648 | 47.638 | 15.009 | 0,600 |
-| Kumo (cabeza fija) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 65.618 | 50.379 | 15.239 | 0,624 |
-| Kumo (cabeza reentrenada por lote) | NVIDIA | preentrenado con cabeza entrenada | 0,75 | 67.212 | 49.978 | 17.234 | 0,610 |
-
-![Coste por modelo con el percentil de validación](docs/img/comparativa/a_coste_por_modelo.png)
-
-![WAPE frente a coste](docs/img/comparativa/c_wape_frente_a_coste.png)
-
-- **Lo que más pesa es la política, no el modelo.** Pasar del percentil 0,833 (ratio crítico de una semana) al
-  elegido en la validación baja el coste del híbrido entre 7.000 y 13.100 € según la variante, y el de los
-  demás modelos entre 10.500 y 59.500 €. Una unidad sobrante no paga almacenaje una sola semana, sino unas 2 de
-  media. Ver [figuras](docs/img/comparativa/) (b) y (e).
-- **El benchmark calibrado es ~0,8 % más barato que el híbrido**, frente a la media de las 10 semillas (51.823 €
-  frente a 52.227 ± 198 €), y un 1,1 % frente a la ejecución de producción (semilla 42, 52.409 €). El
-  híbrido no lo bate con ninguna de las 10 semillas. El híbrido gana en 2023 (lotes 1–13) y pierde en
-  enero–abril de 2024 (lotes 14–17).
-- **Mejor previsión media no significa menor coste**: los preentrenados tienen el mejor WAPE (0,544–0,548),
-  pero cuestan entre 5.900 y 9.400 € más que el benchmark calibrado.
-- **Kumo** queda por detrás del benchmark, de los híbridos y de los preentrenados zero-shot (65.618 € con la
-  cabeza fija). Vale para esta configuración: la cabeza no llegó a converger en las 3 épocas fijadas de antemano.
-
-Las figuras de la comparativa están en
-`docs/img/comparativa/` (PDF y PNG) y se generan con `python experiments/figuras_comparativa.py`.
-
-*TiRex: Built with technology from NXAI.*
-
----
-
-## Cómo ejecutarlo
-
-**Requisitos:** Docker Desktop (6 GB de RAM como mínimo) y conda.
+**Requirements:** Docker Desktop (at least 6 GB of RAM) and conda.
 
 ```bash
 git clone https://github.com/mikel-ao/retail-replenishment-mlops.git
@@ -240,124 +214,104 @@ conda env create -f environment.yml
 conda activate retail-mlops
 ```
 
-Las contraseñas de `.env.example`, `postgres-init/` y Grafana son solo para desarrollo local: cámbialas si
-expones algún servicio fuera de tu máquina.
+The passwords in `.env.example`, `postgres-init/` and Grafana are for local development only: change them if
+you expose any service outside your machine.
 
-**1. Levantar el stack**
+**1. Start the stack**
 
 ```bash
 docker compose up -d --build
 ```
 
-**2. Entrenar y registrar el modelo inicial**
+**2. Train and register the initial model**
 
 ```bash
 python scripts/train_initial.py
 ```
 
-Registra la versión 1 en MLflow con los alias `@champion` y `@frozen`. Después, reinicia la API para que lo
-cargue:
+It registers a version in MLflow with the aliases `@champion` and `@frozen`. Then restart the API so that it
+loads it:
 
 ```bash
 docker compose restart api
 ```
 
-**3. Reproducir la producción**
+To reproduce the reported numbers, train inside the Airflow container instead, the same environment as the
+retrainings ([docs/production.md](docs/production.md#reproducing-the-reported-run)).
 
-En Airflow ([localhost:8080](http://localhost:8080)), activa primero `vn2_monitorizacion`,
-`vn2_entrenamiento` y `vn2_despliegue`, y por último `vn2_ingesta`. Al activarlo, recorre los 17 lotes de
-uno en uno (*catchup*). Tarda unas 2 horas en el Mac.
+**3. Reproduce production**
 
-Alternativa sin Airflow, para depurar:
+In Airflow ([localhost:8080](http://localhost:8080)), enable `vn2_monitorizacion`, `vn2_entrenamiento` and
+`vn2_despliegue` first, and `vn2_ingesta` last. Once enabled, it runs the 17 batches one by one (catchup).
+
+Alternative without Airflow, for debugging (runs on the host, a different environment):
 
 ```bash
 python scripts/simulate.py --reset
 ```
 
-**4. Ver los resultados**
+**4. Results**
 
-- Grafana: [localhost:3000](http://localhost:3000) (usuario `admin`, contraseña la de `GRAFANA_ADMIN_PASSWORD` en `.env`).
+- Grafana: [localhost:3000](http://localhost:3000) (user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `.env`).
 - Frontend: [localhost:8501](http://localhost:8501).
 - API: [localhost:9696/docs](http://localhost:9696/docs).
+- Monitoring tables to CSV: `python scripts/export_results.py` (writes to `docs/export/`).
 
----
+**5. Model comparison** (from the caches in `experiments/cache/`, without retraining)
 
-## CI/CD
-
-GitHub Actions (`.github/workflows/pipeline.yml`) despliega **el código**. El **modelo** lo reentrena y
-despliega Airflow.
-
-- **CI**, en cada push y pull request: lint con ruff, tests con pytest y construcción de las imágenes.
-  Los tests comprueban, entre otras cosas, que el simulador de costes reproduce los 4.334,0 € oficiales del
-  benchmark de VN2, que las variables no usan datos del futuro, que la API responde bien y que los DAGs
-  recorren exactamente los 17 lotes.
-- **CD**: un runner *self-hosted* en el Mac actualiza el código, reconstruye y reinicia los contenedores y
-  comprueba que todos los servicios responden. Durante el proyecto se ejecutaba en cada push a `main`. Ahora
-  que los datos ya no cambian, **solo se lanza a mano** (Actions → CI/CD → *Run workflow*): un runner
-  self-hosted no debe quedar expuesto a los pull requests de un repositorio público.
-
-Para usar la CD en tu máquina: en GitHub, **Settings → Actions → Runners → New self-hosted runner**.
-Sigue las instrucciones y arranca el runner con `./run.sh`. Si el repo no está en
-`~/repos/retail-replenishment-mlops`, crea la variable de Actions `DEPLOY_DIR` con su ruta.
-
----
-
-## Estructura del repositorio
-
-```
-src/retail/        paquete con toda la lógica (datos, variables, modelos, monitorización, costes)
-dags/              los 4 DAGs de Airflow
-api/               API de FastAPI
-frontend/          app de Streamlit
-scripts/           entrenamiento inicial y simulación sin Airflow
-notebooks/         exploración, baselines, desarrollo del modelo y explicabilidad (SHAP)
-grafana/           datasource y panel provisionados
-postgres-init/     bases de datos, usuarios y tablas de monitorización
-docker/            Dockerfiles
-tests/             tests de la CI
-data/raw/vn2/      datos de VN2
-vendor/vn2/        scripts oficiales de VN2 (validación del simulador de costes)
+```bash
+python experiments/run_notebook.py experiments/nb05_comparativa.py notebooks/05_comparativa_modelos.ipynb
+python experiments/figuras_comparativa.py
 ```
 
 ---
 
-## Trabajo futuro
+## Course report (Spanish)
 
-- **Alarma de coste**, además de la de error y deriva: comparar el coste de cada lote con el del benchmark
-  habría detectado el sobrepedido de enero de 2024.
-- **Elegir el percentil dentro del pipeline**, con la validación, en cada reentrenamiento, en lugar de fijarlo
-  en la configuración.
-- Ya probados en la comparativa, sin mejora: variables con las ventas hasta la semana anterior (retardo 1) y
-  una variable de «semanas desde el pico» de la temporada (+1.056 € con el protocolo completo).
-- **Revisar el papel de Prophet**: pesa poco, no mejora la validación y llega tarde al final de la temporada.
-- **Deriva más fina.** Con 5 variables vigiladas, la proporción que deriva solo puede moverse en saltos
-  del 20 %.
-- **Despliegue en la nube** de la API y el frontend.
+[`docs/memoria/`](docs/memoria/) ([PDF](docs/memoria/memoria.pdf)). It describes the version with percentile
+0.833; the current results are those in this README.
 
 ---
 
-## Memoria
+## License
 
-La memoria está en [`docs/memoria/`](docs/memoria/) ([PDF](docs/memoria/memoria.pdf)).
-
-> Memoria del curso (diciembre de 2026). Describe la versión con percentil 0,833; los resultados vigentes
-> están en el README del repositorio.
+Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LICENSE-DATA).
 
 ---
 
-## Licencia
+## References
 
-Código bajo licencia [MIT](LICENSE). Datos de VN2 bajo [CC BY 4.0](vendor/vn2/LICENSE-DATA).
-
----
-
-## Referencias
-
-[^1]: Elorza, M., Segura, S. y Castellano, E. (2026). Reducing product waste within the retail industry: a
-post-COVID-19 era study on enhancing demand prediction with hybrid prediction models. *Applied Economics*,
-58(2), 332–347.
-https://doi.org/10.1080/00036846.2025.2452538
-
-- Elorza, M., Segura, S. y Castellano, E. (2025). *Applied Economics Letters*, 32(17).
+- Vandeput, N. (2025). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo.
+  https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
+- Elorza, M., Segura, S. and Castellano, E. (2026). Reducing product waste within the retail industry: a
+  post-COVID-19 era study on enhancing demand prediction with hybrid prediction models. *Applied Economics*,
+  58(2), 332–347. https://doi.org/10.1080/00036846.2025.2452538
+- Elorza, M., Segura, S. and Castellano, E. (2025). *Applied Economics Letters*, 32(17).
   https://doi.org/10.1080/13504851.2024.2333995
-- Vandeput, N. (2025). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo. https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
+- Taylor, S. J. & Letham, B. (2018). Forecasting at Scale. *The American Statistician*, 72(1), 37–45.
+  doi:10.1080/00031305.2017.1380080
+- Chen, T. & Guestrin, C. (2016). XGBoost: A Scalable Tree Boosting System. *KDD '16*, 785–794.
+  doi:10.1145/2939672.2939785
+- Croston, J. D. (1972). Forecasting and Stock Control for Intermittent Demands. *Operational Research
+  Quarterly*, 23(3), 289–303.
+- Syntetos, A. A. & Boylan, J. E. (2005). The accuracy of intermittent demand estimates. *International
+  Journal of Forecasting*, 21(2), 303–314. doi:10.1016/j.ijforecast.2004.10.001
+- Teunter, R. H., Syntetos, A. A. & Babai, M. Z. (2011). Intermittent demand: Linking forecasting to inventory
+  obsolescence. *European Journal of Operational Research*, 214(3), 606–615. doi:10.1016/j.ejor.2011.05.018
+- Hyndman, R. J., Koehler, A. B., Snyder, R. D. & Grose, S. (2002). A state space framework for automatic
+  forecasting using exponential smoothing methods. *International Journal of Forecasting*, 18(3), 439–454.
+- Ansari, A. F. et al. (2025). Chronos-2: from univariate to universal forecasting. arXiv:2510.15821.
+- Das, A., Kong, W., Sen, R. and Zhou, Y. (2024). A decoder-only foundation model for time-series forecasting.
+  *ICML 2024*. arXiv:2310.10688.
+- Auer, A., Podest, P., Klotz, D., Böck, S., Klambauer, G. and Hochreiter, S. (2025). TiRex: zero-shot
+  forecasting across long and short horizons with enhanced in-context learning. *NeurIPS 2025*.
+  arXiv:2505.23719.
+- Goswami, M., Szafer, K., Choudhry, A., Cai, Y., Li, S. and Dubrawski, A. (2024). MOMENT: a family of open
+  time-series foundation models. *ICML 2024*, PMLR 235, 16115–16152. arXiv:2402.03885.
+- NVIDIA. Kumo Forecast. Code: repository NVIDIA/Kumo-TS, commit ad459475. Model card:
+  https://huggingface.co/nvidia/Kumo-Forecast
+- Software: Garza, A., Mergenthaler Canseco, M., Challú, C. & Olivares, K. G. (2022). *StatsForecast:
+  Lightning fast forecasting with statistical and econometric models*. PyCon Salt Lake City, Utah, US 2022.
+  https://github.com/Nixtla/statsforecast
+
+TiRex: Built with technology from NXAI.
