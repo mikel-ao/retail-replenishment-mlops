@@ -89,8 +89,9 @@ def page_order():
         c3.metric("Posición de inventario", f"{r['inventory_position']:.0f} uds")
         c4.metric("Demanda prevista (3 sem.)", f"{r['demand_3w_mean']:.1f} uds")
         st.info(f"El pedido llega el **{arrival:%d-%m-%Y}**. El nivel objetivo cubre esta semana y las dos "
-                f"siguientes con un **{r['critical_ratio']:.0%}** de probabilidad de no quedarse sin stock: "
-                "es el equilibrio entre perder una venta (1 €) y guardar una unidad una semana (0,20 €).")
+                f"siguientes con un **{r['quantile_alpha']:.0%}** de probabilidad de no quedarse sin stock: "
+                "es el percentil de menor coste en la validación de 2022, con una venta perdida a 1 € y "
+                "0,20 € por unidad y semana en la estantería (lo que sobra suele quedarse más de una semana).")
 
 
 # --- Página 2 -------------------------------------------------------------------------------------------------

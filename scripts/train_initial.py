@@ -34,7 +34,7 @@ def main():
     fx = hybrid.add_prophet_features(fe, comp)
     train = fx[fx["week"] <= config.TRAIN_END]
     model = models.fit_xgb(train)
-    q_model = models.fit_quantile(fx, config.STREAM_START, model.features_)
+    q_model = models.fit_quantile(fx, config.STREAM_START, model.features_, alpha=config.QUANTILE_ALPHA)
 
     version = registry.log_hybrid(
         model, comp, train, cutoff=config.TRAIN_END, q_model=q_model, metrics=metrics,

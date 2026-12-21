@@ -1,0 +1,3 @@
+variant,tramo,filas,sin datos (máscara entera a 0),sin parche completo,"sin parche completo, excluidas sin comprobar","sin parche completo, no finitas","con parche completo, no finitas",con el benchmark como respaldo
+congelado,2022,23042,70,1076,0,0,0,70
+congelado,lotes,40128,2,86,0,0,0,2

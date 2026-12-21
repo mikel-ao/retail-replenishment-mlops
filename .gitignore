@@ -14,3 +14,6 @@ docs/memoria/*.out
 docs/memoria/*.fls
 docs/memoria/*.fdb_latexmk
 docs/memoria/*.xdv
+
+# Cachés de experiments/ (previsiones intermedias, se regeneran)
+experiments/cache/

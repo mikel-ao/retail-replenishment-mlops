@@ -26,7 +26,7 @@ where = ["src"]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["vendor", "notebooks"]
+extend-exclude = ["vendor", "notebooks", "experiments/nb*.py"]   # fuentes de cuadernos: celdas con expresiones sueltas
 src = ["src", "api", "dags", "frontend"]     # para ruff, estos módulos son del proyecto
 
 [tool.ruff.lint]

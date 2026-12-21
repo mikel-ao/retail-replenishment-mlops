@@ -1,0 +1,14 @@
+# Comparativa de modelos (experiments/zoo, notebooks/05_comparativa_modelos.ipynb).
+# No va en las imágenes Docker ni en la CI: los tests que lo necesitan se saltan si falta.
+# Se instala encima del entorno retail-mlops (Python 3.11, pandas < 3):
+#   conda install -n retail-mlops -c conda-forge "pytorch=2.15.0"   (antes que lo demás; ver abajo)
+#   pip install -r requirements-experiments.txt
+#
+# PyTorch desde conda-forge y no desde pip: el wheel de pip trae su propio libomp, que choca con el del
+# entorno conda (xgboost) y aborta con «OMP: Error #15».
+nbformat>=5.10              # ejecutar el cuaderno desde la terminal
+nbclient>=0.10
+statsforecast==2.1.1        # fase 1 (Croston SBA, TSB, ETS, estacional ingenua); Python >= 3.10, pandas < 3
+chronos-forecasting==3.0.0  # fase 2: Chronos-2 (amazon/chronos-2); transformers >= 5, torch >= 2.7
+tirex-ts==1.4.2             # fase 2: TiRex (NX-AI/TiRex), licencia NXAI Community; en CPU, backend="torch"
+timesfm[torch]==3.0.2       # fase 2: TimesFM 2.5 (google/timesfm-2.5-200m-pytorch, pesos Apache-2.0)

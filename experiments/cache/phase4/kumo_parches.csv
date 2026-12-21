@@ -1,0 +1,3 @@
+muestras,ventanas generadas,sin datos (máscara entera a 0),con algún parche completo,sin parche completo,"sin parche completo, finitas","sin parche completo, no finitas"
+entrenamiento,78852,,75472,3380,3380,0
+predicción,63098,72.0,61936,1162,1162,0

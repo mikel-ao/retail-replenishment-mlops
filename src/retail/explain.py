@@ -1,4 +1,5 @@
-"""Explicabilidad con SHAP de los dos XGBoost del modelo híbrido (media Tweedie y cuantil 0,83).
+"""Explicabilidad con SHAP de los dos XGBoost del modelo híbrido (media Tweedie y cuantil del nivel objetivo:
+config.QUANTILE_ALPHA; las versiones publicadas, que son las que explica el cuaderno 04, usaron 0,833).
 
 Solo explica modelos ya entrenados: no cambia el entrenamiento, la política de pedidos ni la API.
 

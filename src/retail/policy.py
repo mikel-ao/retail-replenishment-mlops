@@ -6,8 +6,9 @@ Reglas (las de vendor/vn2/vn2_simulate.py):
 - Coste: 0,2 € por unidad en estantería al final de la semana + 1 € por unidad de venta perdida.
 
 Política de nivel objetivo (order-up-to): antes de la semana k se pide lo que falta para llegar a S_k, siendo
-S_k el percentil 0,83 de la demanda de las semanas k, k+1 y k+2 (lo que tiene que cubrir el pedido hasta que
-llegue el siguiente). Pedido = máx(0, S_k − stock − pedidos en tránsito).
+S_k el percentil config.QUANTILE_ALPHA (0,65; las versiones publicadas usaron 0,833) de la demanda de las
+semanas k, k+1 y k+2 (lo que tiene que cubrir el pedido hasta que llegue el siguiente).
+Pedido = máx(0, S_k − stock − pedidos en tránsito).
 """
 import numpy as np
 import pandas as pd
