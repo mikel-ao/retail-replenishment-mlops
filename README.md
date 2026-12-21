@@ -23,7 +23,7 @@ order time and the same 17 batches of 4 weeks (January 2023 – April 2024):
   costs €51,823: **~0.8 % less** than tabular ML (mean of 10 seeds; 1.1 % less than the production run, seed
   42) and 11–30 % less than the foundation models.
 - **The best WAPE does not give the lowest cost.** The zero-shot foundation models have the best mean forecast
-  (WAPE 0.544–0.548 vs. 0.563), but cost more: the cost is decided by the quantile of 3-week demand.
+  (WAPE 0.544–0.548 vs. 0.563), but cost more: the cost depends on the 3-week quantile, not on the accuracy of the mean forecast.
 - **Production goes from €59,453 to €52,409** with the validated percentile and all models trained in one
   environment.
 
@@ -68,8 +68,10 @@ The cost simulator (`src/retail/policy.py`) reproduces the official VN2 result o
 
 The classical models are run with statsforecast. **Protocol** (code in `experiments/zoo/`):
 
-1. **Information up to *t−1***: every model orders with the sales known up to the previous week (the VN2 rule)
-   and forecasts weeks *t*, *t+1* and *t+2*.
+1. **Information up to *t−1***: for every model, the inventory position (on hand and in transit) uses the
+   sales known up to the previous week (the VN2 rule), and the forecast covers weeks *t*, *t+1* and *t+2*.
+   The time-series models receive their context up to *t−1*; the hybrid's features use lag 3 (data up to
+   *t−3*; lag 1 was tested without improvement).
 2. **Censored demand as NaN**: stock-out weeks enter the context as missing values (or masked), not as zeros.
    statsforecast does not accept gaps, so for the classical models they are imputed with the mean of the
    previous 8 in-stock weeks.
@@ -113,7 +115,7 @@ Cost over the 17 batches (€). Seeded models: mean ± s.d. over 10 seeds. Full 
 
 - The hybrid does not beat the calibrated benchmark with any of the 10 seeds (best seed: €51,874). It is
   cheaper in 2023 (batches 1–13) and more expensive in January–April 2024 (batches 14–17).
-- **Kumo** is behind the benchmark, the hybrids and the zero-shot models. Its head was undertrained (3 epochs
+- **Kumo** is behind every other model except AutoETS. Its head was undertrained (3 epochs
   fixed a priori, with the training loss still falling 5–8 % in the last one), so the result holds for this
   configuration, not for Kumo in general.
 
@@ -124,8 +126,8 @@ Analysis: [notebook 05](notebooks/05_comparativa_modelos.ipynb). Figures (a)–(
 
 ## Production system
 
-The hybrid runs in a complete MLOps loop. GitHub Actions deploys **the code**; Airflow retrains and deploys
-**the model**.
+The hybrid runs in a complete MLOps loop. GitHub Actions tests **the code** on every push and deploys it on manual
+trigger; Airflow retrains and deploys **the model**.
 
 ```mermaid
 flowchart LR
@@ -193,7 +195,9 @@ future work) and [docs/explainability.md](docs/explainability.md) (SHAP).
    (0.65) saves about €8,600; production now uses it (`QUANTILE_ALPHA`).
 4. The published run mixed environments: version 1 was trained on the Mac (xgboost 3.4.2) and later versions
    in the Airflow container (Linux, xgboost 3.2.0). With the same code, data and seed, the platform moved the
-   cost by thousands of euros (€56,975 all on the Mac vs. €60,076 all on Linux, at 0.833). Training now runs
+   cost by thousands of euros (€56,975 all on the Mac vs. €60,076 all on Linux, at 0.833, both with the
+   published promotion schedule). The €60,703 implied by the cascade in figure (f) is also all on Linux, but
+   with the promotions that its own monitoring and duels decide, so it adds that effect. Training now runs
    only in the container, with xgboost pinned to 3.2.0 in `docker/airflow.dockerfile`.
 5. Using sales up to *t−1* (lag 1) is legitimate under the VN2 rules, but does not improve the cost (+€316 ±
    455 at the validated percentile, within seed noise).
@@ -286,8 +290,9 @@ Code under the [MIT](LICENSE) license. VN2 data under [CC BY 4.0](vendor/vn2/LIC
 - Elorza, M., Segura, S. and Castellano, E. (2026). Reducing product waste within the retail industry: a
   post-COVID-19 era study on enhancing demand prediction with hybrid prediction models. *Applied Economics*,
   58(2), 332–347. https://doi.org/10.1080/00036846.2025.2452538
-- Elorza, M., Segura, S. and Castellano, E. (2025). *Applied Economics Letters*, 32(17).
-  https://doi.org/10.1080/13504851.2024.2333995
+- Elorza, M., Segura, S. and Castellano, E. (2025). Prediction of customer demand for perishable products in
+  retail inventory management, using the hybrid Prophet-XGBoost model during the post-COVID-19 period.
+  *Applied Economics Letters*, 32(17), 2453–2459. https://doi.org/10.1080/13504851.2024.2333995
 - Taylor, S. J. & Letham, B. (2018). Forecasting at Scale. *The American Statistician*, 72(1), 37–45.
   doi:10.1080/00031305.2017.1380080
 - Chen, T. & Guestrin, C. (2016). XGBoost: A Scalable Tree Boosting System. *KDD '16*, 785–794.
