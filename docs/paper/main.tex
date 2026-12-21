@@ -27,13 +27,106 @@ foundation models for weekly replenishment}
 \maketitle
 
 \begin{abstract}
+We compare forecasting models for weekly replenishment by the cost of the orders they produce. On the VN2
+Inventory Planning Challenge data (599 store--product series; €1 per unit of lost sales, €0.20 per unit and
+week held, two-week lead time), all models feed one order-up-to policy and one simulator over 17 batches
+(67 order weeks). The models are a hybrid Prophet + XGBoost model
+retrained per batch, four time-series foundation models (Chronos-2, TimesFM 2.5 and TiRex zero-shot; Kumo
+Forecast with a trained head), four classical methods and the VN2 benchmark rule. The target percentile is
+chosen on 2022 validation data only. Replacing the single-period critical ratio
+(0.833) with the validated percentile (0.65) lowers the cost of the hybrid by €8,632 $\pm$ 608 (10 seeds), and
+for every model the critical ratio costs more than the gap between that model and the best model at validated
+settings. With validated settings, the hybrid costs €52,227 $\pm$ 198, €5,533--9,044 less than the zero-shot
+models, which have the lowest WAPE (0.544--0.548 against 0.563). The benchmark rule with its weeks of cover
+chosen on the same validation costs €51,823, about 0.8\,\% less than the hybrid, which is not below it with
+any seed.
 \end{abstract}
 
 \section{Introduction}
 \label{sec:introduction}
 
+Tree-based models trained on the retailer's own data were among the most accurate methods in the M5
+competition on retail sales \citep{makridakis2022m5}. Time-series foundation models, pretrained on large
+collections of series and used without training on the target data, have since been proposed: Chronos and
+Chronos-2 \citep{ansari2024chronos,ansari2025chronos2}, TimesFM \citep{das2024timesfm}, TiRex
+\citep{auer2025tirex} and MOMENT \citep{goswami2024moment}, evaluated on accuracy benchmarks such as fev-bench
+\citep{shchur2025fevbench}. For intermittent demand, the classical references are Croston's method
+\citep{croston1972}, its bias correction SBA \citep{syntetos2005sba} and TSB \citep{teunter2011tsb}. A separate
+line of work evaluates forecasts by the decisions they lead to rather than by their accuracy
+\citep{elmachtoub2022spo,chin2026accuracy,fukuhara2026bridging}.
+
+In weekly replenishment, a forecast is used through an ordering policy. With an order-up-to policy, the order
+brings the inventory position up to a target level, and the target level is a quantile of the demand over the
+lead time and the review period. The cost of the orders then depends on the forecast and on the quantile
+chosen, and a comparison of forecasting models by accuracy alone leaves the second part out.
+
+We ask two questions. For a weekly order-up-to policy with lost sales, does a tabular model retrained per
+batch or a pretrained time-series foundation model give the lower cost? And how much of the cost depends on
+the target percentile of the policy rather than on the model? We answer them on the data of the VN2 Inventory
+Planning Challenge \citep{vn2dataset}, with a hybrid Prophet + XGBoost model retrained by the rules of a
+production pipeline, four time-series foundation models, four classical methods and the benchmark rule of the
+challenge. Every model feeds the same policy and the same simulator over 17 batches (67 order weeks), and every
+decision of the protocol, including the percentile, is taken on a 2022 validation period before the batches are
+evaluated.
+
+For every model, using the single-period critical ratio instead of the validated percentile costs more than
+the gap between that model and the best model at validated settings. With validated settings, the retrained
+hybrid costs less than the foundation models, and the benchmark rule with its weeks of cover chosen on the same
+validation costs about 0.8\,\% less than the hybrid.
+
+The contributions are:
+\begin{itemize}
+  \item a cost-based comparison of retrained gradient-boosted trees, time-series foundation models, classical
+  methods and a calibrated rule under one protocol and one simulator, with decisions taken on validation only
+  and those added later declared as such;
+  \item a decomposition of the cost of the hybrid into the effects of the percentile, the information lag and
+  retraining, measured over 10 paired seeds;
+  \item evidence that a 12-week validation period chooses the direction of the percentile change but
+  underestimates its size and does not reproduce the ranking of the models;
+  \item a measurement of the effect of the training platform on the cost of the hybrid;
+  \item the code, the cached forecasts and the comparison table, public.
+\end{itemize}
+
+Section~\ref{sec:related} reviews related work; Sections~\ref{sec:data}--\ref{sec:protocol} describe the data,
+the models and the protocol; Section~\ref{sec:results} gives the results, Section~\ref{sec:discussion} discusses
+them and Section~\ref{sec:limitations} lists the limitations.
+
 \section{Related work}
 \label{sec:related}
+
+\paragraph{Forecasting for retail.} In the M5 competition, on daily sales of a large retailer, the most accurate
+submissions were mostly global gradient-boosted tree models trained on all series at once
+\citep{makridakis2022m5}. Hybrid models combine a statistical component with a machine learning model:
+\citet{elorza2026hybrid} combine Prophet \citep{taylor2018prophet} and XGBoost \citep{chen2016xgboost} to
+forecast retail demand with the aim of reducing product waste, and our tabular model follows that design. Target
+levels can be learned directly with a quantile loss \citep{koenker1978quantiles}, as our hybrid does for
+three-week demand.
+
+\paragraph{Time-series foundation models.} Chronos \citep{ansari2024chronos} trains a language-model
+architecture on scaled and quantized time series values; Chronos-2 \citep{ansari2025chronos2} extends it to
+multivariate series and covariates. TimesFM \citep{das2024timesfm} is a decoder-only transformer, TiRex
+\citep{auer2025tirex} is based on xLSTM, and MOMENT \citep{goswami2024moment} is a family of open
+transformer encoders for several time-series tasks. Kumo Forecast \citep{nvidia2026kumo} uses a frozen MOMENT
+encoder with a forecasting head trained on the target data. These models are usually compared on accuracy
+benchmarks; fev-bench \citep{shchur2025fevbench} is a recent one. Here they are compared by the cost of the
+orders they produce.
+
+\paragraph{Intermittent demand.} Croston's method \citep{croston1972} forecasts demand sizes and intervals
+separately; SBA \citep{syntetos2005sba} corrects its bias, and TSB \citep{teunter2011tsb} updates the
+probability of demand in every period, which links the forecast to obsolescence. Exponential smoothing in
+state-space form \citep{hyndman2002ets} provides automatic model selection. The four classical methods of this
+comparison are run with the statsforecast library \citep{garza2022statsforecast}.
+
+\paragraph{Decisions, censored demand and VN2.} \citet{elmachtoub2022spo} train predictive models with a loss
+defined by the downstream optimization problem. \citet{chin2026accuracy} show, for intermittent demand of spare
+parts, that the forecast with the lowest error need not give the highest service, and
+\citet{fukuhara2026bridging} build a simulation framework in which improvements in accuracy metrics do not
+necessarily lead to better inventory KPIs. On the inventory side, \citet{huh2009lostsales} show that
+order-up-to policies are asymptotically optimal in lost-sales systems as the ratio of lost-sales to holding cost
+grows, and \citet{huh2011censored} estimate censored demand with a Kaplan--Meier estimator. The winning report
+of the VN2 challenge \citep{szablowski2026vn2} combines a global gradient-boosted model, stock-out-aware features
+and a cost-aware ordering policy. We do not compare our figures with the challenge results, because the
+evaluation periods and protocols differ.
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Data and problem}
@@ -547,22 +640,20 @@ demand the forecast with the lowest error need not give the highest service, and
 necessarily lead to better inventory KPIs. Both studies concern spare parts, and the first measures order-level
 service rather than cost. Our setting
 differs from a point-accuracy evaluation in two respects: the decision depends on an upper quantile of
-three-week demand, not on the weekly mean, and unmet demand is lost. A model can therefore improve the mean
-forecast and still produce target levels that hold too much stock, as the lag-1 hybrid does (lower WAPE,
-higher cost in 7 of 10 seeds).
+three-week demand, not on the weekly mean, and unmet demand is lost. Within the hybrid, the lag-1 variant has a lower WAPE without a lower cost (+€316 $\pm$ 455, within seed
+noise).
 
 \paragraph{Gradient-boosted trees and time-series foundation models.} The retrained tabular model costs less
 than the zero-shot foundation models at validated percentiles. This is consistent with the M5 competition, in
 which tree-based models trained on the retailer's data ranked among the most accurate methods
-\citep{makridakis2022m5}. It differs from what an accuracy benchmark such as fev-bench \citep{shchur2025fevbench}
-would suggest for this data: here the foundation models have the best WAPE, but the ranking by cost is
-different. The comparison covers one dataset and zero-shot use; fine-tuning the foundation models on VN2 was
+\citep{makridakis2022m5}. Consistent with accuracy benchmarks such as fev-bench \citep{shchur2025fevbench}, the foundation models have
+the best WAPE here; the ranking by cost differs. The comparison covers one dataset and zero-shot use; fine-tuning the foundation models on VN2 was
 not part of the protocol, apart from Kumo's head.
 
-\paragraph{The order-up-to policy and the critical ratio.} All models share an order-up-to policy, which is
-consistent with the result of \citet{huh2009lostsales} that order-up-to policies are asymptotically optimal in
-lost-sales systems when the lost-sales penalty is large relative to the holding cost; in VN2 the ratio is
-$b/h = 5$. Within this structure, the target percentile matters more than the model. The single-period
+\paragraph{The order-up-to policy and the critical ratio.} We use an order-up-to policy, which \citet{huh2009lostsales} show to be asymptotically optimal in lost-sales
+systems as the ratio of lost-sales to holding cost grows; with $b/h = 5$ this is a motivation, not a
+guarantee. Within this structure, for every model the single-period critical ratio costs more than the gap
+between that model and the best model at validated settings. The single-period
 critical ratio $b/(b+h) = 0.833$ assumes that a surplus unit pays holding once. Following each unit in arrival
 order on the validation period, a surplus unit stays on the shelf about two weeks (1.9--2.3 depending on model
 and percentile; a lower bound, since 20--30\,\% of the units are still unsold at the end). With $W \approx 2$
@@ -597,13 +688,12 @@ the direction of the change, not to estimate its size or the ranking of the mode
 \end{figure}
 
 \paragraph{Platform.} With the same code, data, seed and promotion schedule, the published retrained hybrid
-costs €56,975 when trained on macOS and €60,076 when trained on Linux. The difference, €3,101, is several times
-the gap between the hybrid and the calibrated rule (€404) and larger than the seed standard deviation in one
-environment (€198--381 at validated percentiles). This is consistent with the observation of
+costs €56,975 when trained on macOS and €60,076 when trained on Linux. The difference, €3,101, was measured at $p = 0.833$, where the seed standard deviation of the same configuration trained on Linux is
+€361 (10 seeds, same promotion schedule); its size at the validated percentile was not measured. This is consistent with the observation of
 \citet{sculley2015debt} that the behaviour of machine learning systems depends on parts of the system outside
-the model code. In practice it means that tree models compared with each other, or a model compared with
-itself over time, should be trained in one fixed environment, and that a production run that mixes
-environments is not directly comparable with an experiment run in one.
+the model code. In this case, the variants of the hybrid would have to be trained in one fixed environment to be
+compared, and the published run, which mixed environments, would not be directly comparable with runs made in
+one.
 
 \section{Limitations}
 \label{sec:limitations}
@@ -617,15 +707,28 @@ and possibly the ranking of the models, depend on the ratio $b/h$.
 Some configurations are not the best each method can reach. AutoETS has no seasonal component, because the
 library does not support seasonal periods above 24, and the TSB smoothing constants were not tuned. The
 foundation models were used zero-shot. The Kumo head was trained for 3 epochs fixed a priori, and its loss was
-still falling by 5--8\,\% in the last epoch \citep{nvidia2026kumo}; its result holds for this configuration.
+still falling by 5--8\,\% in the last epoch; its result holds for this configuration.
 
 The percentile is chosen on 12 weeks of validation, which give the right direction but underestimate the size of
 its effect and do not reproduce the ranking of the models. The uncertainty reported for the hybrid covers the
-random seed only: the deterministic models were run once, and the platform effect, which is larger than the
+random seed only: the deterministic models were run once, and the platform effect, which at $p = 0.833$ was larger than the
 seed variation, is controlled by using one environment rather than measured for every model.
 
 \section{Conclusion}
 \label{sec:conclusion}
+
+On the VN2 data, with one order-up-to policy and one simulator for all models, the target percentile weighed
+more than the choice of model in a precise sense: for every model, the single-period critical ratio cost more
+than the gap between that model and the best model at validated settings. With validated settings, the
+retrained hybrid cost €52,227 $\pm$ 198, less than the time-series foundation models (€57,761--67,212), and
+slightly more than the calibrated benchmark rule (€51,823; about 0.8\,\%, mean of 10 seeds; never below it in
+any seed). The zero-shot foundation models had the lowest WAPE without the lowest cost.
+
+For a replenishment system of this kind, these results suggest choosing the percentile on validation and
+evaluating forecasting models by the cost of their orders, with the reservation that a 12-week validation
+period chose the direction of the change but underestimated its size. Open questions are whether the
+results hold on other datasets, cost ratios and evaluation periods, and how Kumo behaves with a head trained to
+convergence.
 
 \bibliographystyle{plainnat}
 {\raggedright\bibliography{referencias}}
