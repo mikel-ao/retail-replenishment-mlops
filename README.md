@@ -336,6 +336,15 @@ vendor/vn2/        scripts oficiales de VN2 (validación del simulador de costes
 
 ---
 
+## Memoria
+
+La memoria está en [`docs/memoria/`](docs/memoria/) ([PDF](docs/memoria/memoria.pdf)).
+
+> Memoria del curso (diciembre de 2026). Describe la versión con percentil 0,833; los resultados vigentes
+> están en el README del repositorio.
+
+---
+
 ## Licencia
 
 Código bajo licencia [MIT](LICENSE). Datos de VN2 bajo [CC BY 4.0](vendor/vn2/LICENSE-DATA).
