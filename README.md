@@ -4,7 +4,7 @@ Sistema de **previsión de demanda semanal y pedidos de reposición** para 599 c
 con el ciclo completo de MLOps: entrenamiento, registro de modelos, orquestación, servicio por API,
 monitorización de deriva y reentrenamiento automático, y CI/CD.
 
-> Práctica del curso de Data Engineering (Laner, 2026). Datos: [VN2 Inventory Planning Challenge](https://doi.org/10.5281/zenodo.23265416) (CC BY 4.0).
+> Práctica del curso de Data Engineering (Laner, 2026). Datos: [VN2 Inventory Planning Challenge](https://doi.org/10.5281/zenodo.23265416), de Nicolas Vandeput (SupChains) (CC BY 4.0).
 
 **El problema de negocio.** Cada lunes, cada tienda decide cuánto pedir de cada producto. El pedido llega dos
 semanas después. Si se pide de menos, se pierden ventas (1 € por unidad); si se pide de más, el stock sobrante
@@ -259,4 +259,4 @@ https://doi.org/10.1080/00036846.2025.2452538
 
 - Elorza, M., Segura, S. y Castellano, E. (2025). *Applied Economics Letters*, 32(17).
   https://doi.org/10.1080/13504851.2024.2333995
-- VN2 Inventory Planning Challenge. Zenodo. https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
+- Vandeput, N. (2025). *VN2 Inventory Planning Challenge* (v1.0.1). SupChains. Zenodo. https://doi.org/10.5281/zenodo.23265416 (CC BY 4.0).
