@@ -194,39 +194,96 @@ def test_kumo_masked_mse_with_partial_nan_target_is_finite():
     assert out.grad[0, 1] == 0 and out.grad[1, 0] == 0          # las semanas sin stock no reciben gradiente
 
 
-def test_kumo_forecast_table_uses_benchmark_fallback_and_counts():
-    """Ventanas que pueden dar NaN: sin datos (primera semana de la serie) y sin ningún parche de 8 semanas
-    completo; y previsiones no finitas. Todas llevan la previsión del benchmark como respaldo y se cuentan;
-    la tabla final no tiene NaN. Con un modelo falso: no necesita torch ni Kumo."""
+def _kumo_toy():
+    """Tres series en la semana de pedido t: A con 18 semanas de historia, B con 3 (sin parche completo) y
+    C que empieza en t (sin datos); y la previsión del benchmark de respaldo (9 en todo)."""
     from experiments.zoo import kumo
     weeks = pd.date_range("2023-01-02", periods=20, freq="7D")
     t = weeks[18]
-    rows = [(0, 1, w, 5.0) for w in weeks]                               # A: 18 semanas de historia
-    rows += [(0, 2, w, 3.0) for w in weeks[15:]]                         # B: 3 semanas → sin parche completo
-    rows += [(0, 3, w, 2.0) for w in weeks[18:]]                         # C: empieza en t → sin datos
+    rows = [(0, 1, w, 5.0) for w in weeks]
+    rows += [(0, 2, w, 3.0) for w in weeks[15:]]
+    rows += [(0, 3, w, 2.0) for w in weeks[18:]]
     fe = pd.DataFrame(rows, columns=["Store", "Product", "week", "demand_obs"])
-    mat = kumo.demand_matrix(fe)
     fallback = pd.DataFrame({"Store": 0, "Product": [1, 2, 3], "week": t, "f1": 9.0, "f2": 9.0, "f3": 9.0})
+    return kumo, fe, kumo.demand_matrix(fe), t, fallback
 
-    class FakeHead:
-        cfg = kumo.KumoConfig(seq_len=32)
 
-        def __init__(self, value):
-            self.value = value
+class _FakeHead:
+    """Modelo falso: previsión `value`, o NaN si la ventana tiene menos de `min_obs` puntos observados (para
+    simular ventanas sin parche completo que dan, o no, previsiones finitas)."""
 
-        def predict(self, X, M):
-            return np.full((len(X), 3), self.value, np.float32)
+    def __init__(self, value=1.0, min_obs=0, include=False):
+        from experiments.zoo import kumo
+        self.cfg = kumo.KumoConfig(seq_len=32, include_no_full_patch=include)
+        self.value, self.min_obs = value, min_obs
 
-    tab, counts = kumo.forecast_table(FakeHead(1.0), mat, [t], fe, fallback, log=lambda *_: None)
+    def predict(self, X, M):
+        out = np.full((len(X), 3), self.value, np.float32)
+        out[M.sum(axis=1) < self.min_obs] = np.nan
+        return out
+
+
+def test_kumo_forecast_table_uses_benchmark_fallback_and_counts():
+    """Sin incluir las ventanas sin parche completo: las que no tienen datos y las que no tienen parche
+    completo llevan el benchmark; cualquier previsión no finita también. La tabla final no tiene NaN."""
+    kumo, fe, mat, t, fallback = _kumo_toy()
+    tab, counts = kumo.forecast_table(_FakeHead(1.0), mat, [t], fe, fallback, log=lambda *_: None)
     tab = tab.set_index("Product")
-    assert counts == {"filas": 3, "sin datos (máscara entera a 0)": 1, "sin parche completo": 1,
-                      "previsión no finita": 0, "con el benchmark como respaldo": 2}
+    assert counts["sin datos (máscara entera a 0)"] == 1 and counts["sin parche completo"] == 1
+    assert counts["sin parche completo, excluidas sin comprobar"] == 1
+    assert counts["con el benchmark como respaldo"] == 2
     assert tab.loc[1, "fuente"] == "kumo" and tab.loc[1, "f1"] == 1.0
     assert (tab.loc[[2, 3], "fuente"] == "benchmark").all() and (tab.loc[[2, 3], "f1"] == 9.0).all()
     assert not tab[["f1", "f2", "f3"]].isna().any().any()
-    tab2, counts2 = kumo.forecast_table(FakeHead(np.nan), mat, [t], fe, fallback, log=lambda *_: None)
-    assert counts2["previsión no finita"] == 1 and counts2["con el benchmark como respaldo"] == 3
+    tab2, counts2 = kumo.forecast_table(_FakeHead(np.nan), mat, [t], fe, fallback, log=lambda *_: None)
+    assert counts2["con parche completo, no finitas"] == 1 and counts2["con el benchmark como respaldo"] == 3
     assert not tab2[["f1", "f2", "f3"]].isna().any().any()
-    # Entrenamiento: kumo.risky marca la ventana sin parche completo
     X, M, _, keys = kumo.windows(mat, [t], seq_len=32, with_target=False)
     assert dict(zip([k[1] for k in keys], kumo.risky(M), strict=True)) == {1: False, 2: True}
+
+
+def test_kumo_include_no_full_patch_window_by_window_when_predicting():
+    """Regla a priori, al predecir: con include_no_full_patch, las ventanas sin parche completo pasan por el
+    modelo; las finitas se quedan con la previsión de Kumo y las no finitas van al benchmark. Las ventanas
+    sin datos van siempre al benchmark."""
+    kumo, fe, mat, t, fallback = _kumo_toy()
+    tab, counts = kumo.forecast_table(_FakeHead(1.0, include=True), mat, [t], fe, fallback, log=lambda *_: None)
+    tab = tab.set_index("Product")
+    assert tab.loc[2, "fuente"] == "kumo" and tab.loc[2, "f1"] == 1.0          # sin parche completo, finita
+    assert tab.loc[3, "fuente"] == "benchmark"                                 # sin datos
+    assert counts["sin parche completo, no finitas"] == 0 and counts["con el benchmark como respaldo"] == 1
+    # Ahora la de B (3 puntos) da NaN: va al benchmark, y A (18 puntos) sigue con Kumo
+    tab, counts = kumo.forecast_table(_FakeHead(1.0, min_obs=5, include=True), mat, [t], fe, fallback,
+                                      log=lambda *_: None)
+    tab = tab.set_index("Product")
+    assert tab.loc[2, "fuente"] == "benchmark" and tab.loc[2, "f1"] == 9.0 and tab.loc[1, "fuente"] == "kumo"
+    assert counts["sin parche completo, no finitas"] == 1 and counts["con el benchmark como respaldo"] == 2
+    assert not tab[["f1", "f2", "f3"]].isna().any().any()
+
+
+def test_kumo_select_training_window_by_window():
+    """Regla a priori, al entrenar: sin la opción, fuera todas las ventanas sin parche completo; con ella,
+    dentro las que dan previsión finita y fuera las que no, ventana a ventana."""
+    kumo, fe, mat, t, _ = _kumo_toy()
+    X, M, Y, keys = kumo.windows(mat, [t - pd.Timedelta(weeks=1), t - pd.Timedelta(weeks=2)], seq_len=32)
+    bad = kumo.risky(M)
+    assert bad.sum() == 2                                  # B con 1 y 2 semanas de historia
+    _, M0, _, c0 = kumo.select_training(_FakeHead(), X, M, Y, include_no_full_patch=False)
+    assert len(M0) == len(M) - 2 and c0["sin parche completo, excluidas sin comprobar"] == 2
+    _, M1, _, c1 = kumo.select_training(_FakeHead(), X, M, Y, include_no_full_patch=True)
+    assert len(M1) == len(M) and c1["sin parche completo, finitas (incluidas)"] == 2
+    _, M2, Y2, c2 = kumo.select_training(_FakeHead(min_obs=2), X, M, Y, include_no_full_patch=True)
+    assert c2["sin parche completo, finitas (incluidas)"] == 1
+    assert c2["sin parche completo, no finitas (excluidas)"] == 1
+    assert len(M2) == len(M) - 1 and len(Y2) == len(M2) and c2["usadas"] == len(M2)
+
+
+def test_kumo_census_counts_window_types():
+    """Paso `parches`: recuento por tipo de ventana con el modelo falso. Al predecir: A con parche completo,
+    B sin parche completo (finita o no según el modelo) y C sin datos."""
+    kumo, fe, mat, t, _ = _kumo_toy()
+    c = kumo.census(_FakeHead(), mat, [t], fe, with_target=False)
+    assert c == {"ventanas generadas": 2, "sin datos (máscara entera a 0)": 1, "con algún parche completo": 1,
+                 "sin parche completo": 1, "sin parche completo, finitas": 1, "sin parche completo, no finitas": 0}
+    c = kumo.census(_FakeHead(min_obs=5), mat, [t], fe, with_target=False)
+    assert c["sin parche completo, finitas"] == 0 and c["sin parche completo, no finitas"] == 1

@@ -123,12 +123,15 @@ pip install -r requirements-kumo.txt     # resto de dependencias (pandas < 3, ml
 ## 6. Ejecución (en este orden)
 
 ```bash
-python experiments/kumo_runs.py prueba       # 1. instalación, GPU y tiempos con 2 semanas de pedido
-python experiments/kumo_mascara.py           # 2. ¿tiene efecto la máscara? (20 series con roturas)
-python experiments/kumo_runs.py comprobar    # 3. dos entrenamientos con la misma semilla → ¿iguales?
-python experiments/kumo_runs.py congelado    # 4. cabeza entrenada una vez (datos anteriores al 02-01-2023)
-python experiments/kumo_runs.py sistema      # 5. cabeza reentrenada al empezar cada uno de los 17 lotes
+python experiments/kumo_runs.py prueba                           # 1. instalación, GPU y tiempos
+python experiments/kumo_mascara.py                               # 2. ¿tiene efecto la máscara?
+python experiments/kumo_runs.py parches                          # 3. ventanas sin parche completo: ¿finitas?
+python experiments/kumo_runs.py comprobar --incluir-sin-parche   # 4. dos entrenamientos → ¿iguales?
+python experiments/kumo_runs.py congelado --incluir-sin-parche   # 5. cabeza entrenada una vez
+python experiments/kumo_runs.py sistema --incluir-sin-parche     # 6. cabeza reentrenada en cada lote
 ```
+
+La lista completa de comandos, del paso 0 al final, está en la última sección.
 
 ### Las roturas de stock: NaN con máscara (decidido antes de ejecutar en el PC)
 
@@ -151,33 +154,40 @@ entrenar nuestra cabeza). El motivo es el código de MOMENT en Kumo-Forecast (`b
 cabeza y semilla, en las 20 series con más roturas, compara la variante principal (NaN con máscara 0) con
 dos comprobaciones: 0 con máscara 0 y relleno a ceros (0 con máscara 1, como Kumo de serie). **Se detiene
 con error si la principal y el relleno a ceros dan previsiones idénticas**: en ese caso no hay que lanzar
-los pasos 4 y 5. Las comprobaciones nunca se usan para elegir cómo pasar las roturas.
+los pasos 5 y 6. Las comprobaciones nunca se usan para elegir cómo pasar las roturas.
 
-En la ejecución completa (pasos 4 y 5), `kumo_<variante>_mascara.csv` registra el porcentaje de puntos
+En la ejecución completa (pasos 5 y 6), `kumo_<variante>_mascara.csv` registra el porcentaje de puntos
 enmascarados (huecos sobre los puntos con historia, relleno inicial, parches con algún hueco y total).
 
-**Ventanas que pueden dar NaN.** Una ventana sin ningún dato (la primera semana de venta de cada serie:
-la media de RevIN sería NaN) o sin ningún parche de 8 semanas completo (la atención quedaría entera
-enmascarada) no se usa para entrenar la cabeza; al predecir, esas filas y cualquier previsión no finita
-llevan la previsión del benchmark de VN2 como respaldo. Con los datos reales (contado sin modelo): al
-predecir son 72 ventanas sin datos y 1.162 sin parche completo, el 2,0 % de las 63.170 filas; al
-entrenar la última cabeza se descartan 3.380 de 78.852 ventanas. `kumo_<variante>_respaldo.csv` guarda
-los recuentos de cada tramo y la tabla de previsiones marca cada fila en la columna `fuente`.
+**Ventanas que pueden dar NaN.** Hay dos tipos:
 
-**Regla decidida a priori (21-12-2026), antes de ejecutar nada en el PC, para las ventanas sin ningún
-parche completo:**
+- **Sin ningún dato** (máscara entera a 0): la primera semana de venta de cada serie. La media de RevIN
+  sería NaN. Nunca se usan: al entrenar se descartan y al predecir llevan la previsión del benchmark de
+  VN2 como respaldo.
+- **Sin ningún parche de 8 semanas completo:** la atención del encoder quedaría entera enmascarada; que eso
+  dé NaN depende de la implementación de la atención y no se puede saber sin ejecutar el modelo.
 
-1. En el PC, antes de los pasos 4 y 5, comprobar si esas ventanas dan previsiones finitas con el modelo
-   cargado (encoder congelado y cabeza recién creada): pasar por el modelo todas las ventanas sin ningún
-   parche completo (las 1.162 de predicción y las de entrenamiento) y contar las previsiones no finitas.
-2. **Si todas son finitas:** incluirlas al entrenar la cabeza y al predecir. El respaldo del benchmark
-   queda solo para las ventanas con la máscara entera a 0 (sin ningún dato) y para cualquier previsión
-   no finita.
-3. **Si alguna no es finita:** mantener la exclusión actual (fuera del entrenamiento y con el respaldo del
-   benchmark al predecir).
+Con los datos reales (contado sin modelo): al predecir hay 72 ventanas sin datos y 1.162 sin parche
+completo, de 63.170 filas; al entrenar la cabeza del último lote, 3.380 de 78.852 ventanas no tienen
+parche completo.
 
-La decisión se toma solo con ese recuento de finitud, nunca mirando costes ni previsiones. Se anota el
-resultado (número de ventanas comprobadas y de no finitas) junto a los resultados de Kumo.
+**Regla decidida a priori (21-12-2026, revisada el mismo día, antes de ejecutar nada en el PC), ventana a
+ventana, para las que no tienen ningún parche completo** (opción `--incluir-sin-parche`):
+
+1. **Al entrenar:** cada ventana sin parche completo se incluye si el modelo (encoder congelado y cabeza
+   sin entrenar) da para ella una previsión finita, y se excluye si no.
+2. **Al predecir:** se incluyen todas; las que den una previsión no finita llevan el respaldo del benchmark.
+3. El respaldo del benchmark queda, por tanto, solo para las ventanas sin ningún dato y para las
+   previsiones no finitas.
+4. **Paso 3 (`parches`)** cuenta, antes de entrenar, cuántas ventanas hay de cada tipo (sin datos, con
+   algún parche completo, sin parche completo finitas y sin parche completo no finitas), al entrenar y al
+   predecir, y lo guarda en `kumo_parches.csv`. Los pasos 5 y 6 vuelven a contarlo en cada entrenamiento
+   (`kumo_<variante>_entrenamientos.csv`) y en cada tramo de previsión (`kumo_<variante>_respaldo.csv`,
+   más la columna `fuente` de cada fila).
+
+La regla no depende de costes ni de previsiones: solo de si cada previsión es finita. Los recuentos se
+anotan junto a los resultados de Kumo. Sin la opción `--incluir-sin-parche`, el código mantiene la
+exclusión prudente (todas fuera del entrenamiento y con respaldo al predecir); no se usa en la comparativa.
 
 **Nota (diagnóstico de los demás modelos, sin recalcular costes).** El simulador pone `S = 0` (y por tanto
 pedido 0) en las filas sin previsión. En los otros modelos del zoo son muy pocas: Croston SBA, TSB, ETS,
@@ -202,3 +212,72 @@ ejecutar en CPU (`KumoConfig(device="cpu")`) solo para comprobar el resto del c�
 - Blackwell solo con módulos de kernel «open» (README del driver 595.84): https://download.nvidia.com/XFree86/Linux-x86_64/595.84/README/kernel_open.html
 - Capacidad de cómputo de la GeForce RTX 5060 (12.0): https://developer.nvidia.com/cuda-gpus
 - Kumo Forecast: https://huggingface.co/nvidia/Kumo-Forecast y https://github.com/NVIDIA/Kumo-TS (carpeta Kumo-Forecast)
+
+## Lista de comandos, en orden (del paso 0 al final)
+
+Los únicos valores que hay que sustituir son `<usuario>@<pc>` (acceso SSH al PC desde el Mac) y la serie
+del driver en el paso 0.
+
+**En el Mac, antes de empezar**
+
+```bash
+cd ~/repos/retail-replenishment-mlops
+git push -u origin comparativa-modelos                       # la rama aún no está en GitHub
+scp -r data/raw/vn2 <usuario>@<pc>:~/vn2-datos               # datos de VN2 (4 MB; no están en git)
+```
+
+**En el PC (Linux, bash)**
+
+```bash
+# Paso 0: driver que ya hay. Si funciona y la serie es 570 o posterior, NO actualizar el driver.
+nvidia-smi
+cat /proc/driver/nvidia/version                              # tiene que decir «Open Kernel Module»
+nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv
+lsb_release -a && uname -m                                   # supuesto: Ubuntu 24.04 LTS, x86_64
+# Solo si nvidia-smi falla o el driver es anterior a 570 (paso 1):
+#   sudo ubuntu-drivers list && sudo apt install nvidia-driver-595-open && sudo reboot
+
+# Paso 2: entorno de Python 3.11
+conda create -n retail-kumo python=3.11 -y
+conda activate retail-kumo
+
+# Paso 3: PyTorch según la serie del driver (UNA de las tres líneas)
+pip install "torch==2.16.0" --index-url https://download.pytorch.org/whl/cu132   # driver 595 o posterior
+# pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cu130 # driver 580-594
+# pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cu128 # driver 570-579
+python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), \
+torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0), torch.cuda.get_arch_list())"
+# Tiene que decir True, (12, 0) y sm_120 en la lista
+
+# Paso 4: Kumo-Forecast
+mkdir -p ~/src && cd ~/src
+git clone https://github.com/NVIDIA/Kumo-TS.git
+cd ~/src/Kumo-TS/Kumo-Forecast && pip install -e .
+export KUMO_DIR=~/src/Kumo-TS/Kumo-Forecast
+
+# Paso 5: este repositorio y los datos
+cd ~/src
+git clone https://github.com/mikel-ao/retail-replenishment-mlops.git
+cd ~/src/retail-replenishment-mlops
+git checkout comparativa-modelos
+pip install -r requirements-kumo.txt
+mkdir -p data/raw && cp -r ~/vn2-datos data/raw/vn2
+python -m pytest -q tests/test_zoo_protocol.py               # tests del protocolo y de Kumo (sin modelo)
+
+# Paso 6: ejecución, en este orden (cada paso, solo si el anterior ha ido bien)
+python experiments/kumo_runs.py prueba                           # 1. instalación, GPU y tiempos
+python experiments/kumo_mascara.py                               # 2. la máscara tiene efecto (si no: PARAR)
+python experiments/kumo_runs.py parches                          # 3. recuento por tipo de ventana
+python experiments/kumo_runs.py comprobar --incluir-sin-parche   # 4. dos entrenamientos → ¿iguales?
+python experiments/kumo_runs.py congelado --incluir-sin-parche   # 5. cabeza entrenada una vez
+python experiments/kumo_runs.py sistema --incluir-sin-parche     # 6. cabeza reentrenada en cada lote
+
+# Al terminar: resultados al Mac
+scp -r experiments/cache/phase4 <usuario>@<mac>:~/repos/retail-replenishment-mlops/experiments/cache/
+```
+
+Qué mirar en cada paso: `prueba` imprime el entorno (tiene que salir la RTX 5060 con capacidad `(12, 0)`)
+y los tiempos; `kumo_mascara.py` termina con error si la máscara no tiene efecto; `parches` deja
+`kumo_parches.csv`; `comprobar` tiene que dar `máx. |Δ| = 0` (si no, anotarlo: el entrenamiento en GPU no
+sería determinista); `congelado` y `sistema` dejan las previsiones, los entrenamientos, la máscara y el
+respaldo en `experiments/cache/phase4/`.

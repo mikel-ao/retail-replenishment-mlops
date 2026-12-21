@@ -31,9 +31,12 @@ Protocolo (el mismo que los clásicos de la fase 1, porque Kumo solo da previsio
 
 Ventanas que pueden dar NaN: las que no tienen ningún dato en el contexto (la primera semana de venta de
 cada serie: la media de RevIN sería NaN) y las que no tienen ningún parche de 8 semanas completo (la
-atención del encoder quedaría entera enmascarada). No se usan para entrenar y, al predecir, esas filas (y
-cualquier previsión no finita) llevan la previsión del benchmark de VN2 como respaldo; se cuentan y se
-guardan (columna `fuente` y kumo_<variante>_respaldo.csv).
+atención del encoder quedaría entera enmascarada). Las primeras nunca se usan: al predecir llevan la
+previsión del benchmark de VN2 como respaldo. Para las segundas, regla a priori (21-12-2026) con
+`include_no_full_patch=True`, ventana a ventana: al entrenar, dentro si el modelo da previsión finita;
+al predecir, todas dentro y las no finitas al respaldo del benchmark. Con `False` (por defecto) quedan
+fuera del entrenamiento y con respaldo al predecir. Todo se cuenta y se guarda (columna `fuente`,
+kumo_<variante>_respaldo.csv y kumo_<variante>_entrenamientos.csv).
 
 Salida: el mismo formato que classical.forecast_origins (Store, Product, week, f1, f2, f3, seconds, más
 `fuente`), así que el resto del análisis es idéntico al de los clásicos.
@@ -69,6 +72,11 @@ class KumoConfig:
     train_stride: int = 1          # cada cuántas semanas de pedido se toma una muestra de entrenamiento
     seed: int = 42
     device: str | None = None      # None: cuda si está disponible
+    # Ventanas sin ningún parche de 8 semanas completo (regla a priori, 21-12-2026; ver kumo_instalacion.md):
+    # False = fuera del entrenamiento y con respaldo del benchmark al predecir (lo prudente sin comprobar);
+    # True = ventana a ventana: al entrenar, dentro si el modelo da previsión finita; al predecir, todas
+    # dentro y las no finitas al respaldo del benchmark.
+    include_no_full_patch: bool = False
 
 
 # ----------------------------------------------------------------------------- datos
@@ -131,6 +139,45 @@ def risky(M: np.ndarray) -> np.ndarray:
     NaN) ya no llegan aquí: windows no las genera."""
     full = M.reshape(len(M), -1, PATCH_LEN).min(axis=-1) == 1
     return ~full.any(axis=1)
+
+
+def finite_rows(head, X: np.ndarray, M: np.ndarray) -> np.ndarray:
+    """True en las ventanas para las que el modelo da una previsión finita en los 3 horizontes."""
+    if len(X) == 0:
+        return np.zeros(0, bool)
+    return np.isfinite(head.predict(X, M)).all(axis=1)
+
+
+def census(head, mat: pd.DataFrame, origins, expected: pd.DataFrame, with_target: bool) -> dict:
+    """Recuento por tipo de ventana (paso `parches` de kumo_runs.py): sin datos (máscara entera a 0; solo
+    al predecir, porque al entrenar se descartan igualmente), con algún parche completo y sin ninguno; y,
+    de estas, cuántas dan previsión finita con `head`."""
+    X, M, _, _ = windows(mat, origins, head.cfg.seq_len, with_target=with_target)
+    bad = risky(M)
+    fin = finite_rows(head, X[bad], M[bad])
+    n_rows = int(expected["week"].isin(list(origins)).sum())
+    return {"ventanas generadas": len(X),
+            "sin datos (máscara entera a 0)": None if with_target else n_rows - len(X),
+            "con algún parche completo": int((~bad).sum()), "sin parche completo": int(bad.sum()),
+            "sin parche completo, finitas": int(fin.sum()), "sin parche completo, no finitas": int((~fin).sum())}
+
+
+def select_training(head, X, M, Y, include_no_full_patch: bool):
+    """Ventanas de entrenamiento según la regla de las que no tienen ningún parche completo. Devuelve
+    (X, M, Y) filtrados y los recuentos. La comprobación de finitud usa el modelo tal como está (encoder
+    congelado y cabeza sin entrenar): la finitud depende de la normalización y del encoder, no de la cabeza."""
+    bad = risky(M)
+    keep = ~bad
+    counts = {"ventanas": len(X), "sin parche completo": int(bad.sum())}
+    if include_no_full_patch and bad.any():
+        fin = finite_rows(head, X[bad], M[bad])
+        keep[np.where(bad)[0][fin]] = True
+        counts["sin parche completo, finitas (incluidas)"] = int(fin.sum())
+        counts["sin parche completo, no finitas (excluidas)"] = int((~fin).sum())
+    else:
+        counts["sin parche completo, excluidas sin comprobar"] = int(bad.sum())
+    counts["usadas"] = int(keep.sum())
+    return X[keep], M[keep], Y[keep], counts
 
 
 def masked_mse(out, y):
@@ -215,26 +262,33 @@ class KumoHead:
 
 # ----------------------------------------------------------------------------- variantes
 def forecast_table(head, mat: pd.DataFrame, origins, expected: pd.DataFrame, fallback: pd.DataFrame,
-                   log=print) -> tuple[pd.DataFrame, dict]:
+                   log=print, include_no_full_patch: bool | None = None) -> tuple[pd.DataFrame, dict]:
     """Previsión de Kumo para las filas (serie, semana de pedido) de `expected` en `origins`. Con la
-    previsión del benchmark (`fallback`, formato de classical.forecast_origins) en tres casos, que se
-    cuentan: ventana sin datos (máscara entera a 0), ventana sin ningún parche completo y previsión no
-    finita. Devuelve la tabla (con la columna `fuente`) y los recuentos."""
+    previsión del benchmark (`fallback`, formato de classical.forecast_origins) como respaldo en: ventanas
+    sin datos (máscara entera a 0), previsiones no finitas y, si no se incluyen
+    (`include_no_full_patch=False`), ventanas sin ningún parche completo. Devuelve la tabla (con la columna
+    `fuente`) y los recuentos."""
+    if include_no_full_patch is None:
+        include_no_full_patch = head.cfg.include_no_full_patch
     X, M, _, keys = windows(mat, origins, head.cfg.seq_len, with_target=False)
-    ok = ~risky(M)
+    bad = risky(M)
+    use = np.ones(len(X), bool) if include_no_full_patch else ~bad
     t0 = time.perf_counter()
     F = np.full((len(X), HORIZON), np.nan, np.float32)
-    if ok.any():
-        F[ok] = head.predict(X[ok], M[ok])
+    if use.any():
+        F[use] = head.predict(X[use], M[use])
     secs = (time.perf_counter() - t0) / max(1, len(set(origins)))
     out = pd.DataFrame(keys, columns=["Store", "Product", "week"]).astype({"Store": int, "Product": int})
     out[["f1", "f2", "f3"]] = F
     finite = np.isfinite(F).all(axis=1)
-    out["fuente"] = np.where(ok & finite, "kumo", "benchmark")
+    out["fuente"] = np.where(use & finite, "kumo", "benchmark")
     want = expected[expected["week"].isin(origins)][["Store", "Product", "week"]].astype({"Store": int, "Product": int})
     out = want.merge(out, on=["Store", "Product", "week"], how="left")
     counts = {"filas": len(out), "sin datos (máscara entera a 0)": int(out["fuente"].isna().sum()),
-              "sin parche completo": int((~ok).sum()), "previsión no finita": int((ok & ~finite).sum())}
+              "sin parche completo": int(bad.sum()),
+              "sin parche completo, excluidas sin comprobar": int((bad & ~use).sum()),
+              "sin parche completo, no finitas": int((bad & use & ~finite).sum()),
+              "con parche completo, no finitas": int((~bad & use & ~finite).sum())}
     out["fuente"] = out["fuente"].fillna("benchmark")
     fb = out["fuente"] == "benchmark"
     if fb.any():
@@ -265,13 +319,12 @@ def run(fe: pd.DataFrame, variant: str, cal_start: pd.Timestamp, cfg: KumoConfig
     def train(cutoff, label):
         head.reset()
         X, M, Y, _ = windows(mat, training_origins(mat, cutoff, head.cfg.train_stride), head.cfg.seq_len)
-        bad = risky(M)
-        X, M, Y = X[~bad], M[~bad], Y[~bad]
+        X, M, Y, sel = select_training(head, X, M, Y, head.cfg.include_no_full_patch)
         log(f"  {variant}: cabeza «{label}» con {len(X):,} muestras (datos anteriores a {cutoff.date()}); "
-            f"descartadas {int(bad.sum()):,} sin parche completo")
+            + ", ".join(f"{k} {v:,}" for k, v in sel.items()))
         info = head.fit(X, M, Y, log=log)
         trainings.append({"variant": variant, "head": label, "cutoff": cutoff,
-                          "descartadas_sin_parche_completo": int(bad.sum()), **info})
+                          "include_no_full_patch": head.cfg.include_no_full_patch, **sel, **info})
 
     def predict(origins, label):
         tab, counts = forecast_table(head, mat, origins, expected, fallback, log=log)
