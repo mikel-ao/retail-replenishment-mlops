@@ -1,4 +1,4 @@
-\documentclass[11pt,a4paper]{article}
+\documentclass[10pt,a4paper]{article}
 
 \usepackage{fontspec}
 \usepackage[margin=2.5cm]{geometry}
@@ -7,8 +7,9 @@
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{array}
+\usepackage{float}
 \usepackage[font=small,labelfont=bf]{caption}
-\usepackage[numbers,sort&compress]{natbib}
+\usepackage[round,authoryear]{natbib}
 \usepackage[hidelinks]{hyperref}
 \def\UrlBreaks{\do\/\do-\do\_\do.}
 
@@ -19,7 +20,9 @@
 
 \title{Policy before model: a cost-based comparison of retrained gradient-boosted trees and time-series
 foundation models for weekly replenishment}
-\author{}
+\author{Mikel Añibarro Ortega\\
+  {\small Independent researcher, Bilbao, Spain}\\
+  {\small ORCID: \href{https://orcid.org/0000-0002-2835-5079}{0000-0002-2835-5079}}}
 \date{}
 
 \begin{document}
@@ -124,7 +127,7 @@ parts, that the forecast with the lowest error need not give the highest service
 necessarily lead to better inventory KPIs. On the inventory side, \citet{huh2009lostsales} show that
 order-up-to policies are asymptotically optimal in lost-sales systems as the ratio of lost-sales to holding cost
 grows, and \citet{huh2011censored} estimate censored demand with a Kaplan--Meier estimator. The winning report
-of the VN2 challenge \citep{szablowski2026vn2} combines a global gradient-boosted model, stock-out-aware features
+of the VN2 challenge, by \citet{szablowski2026vn2}, combines a global gradient-boosted model, stock-out-aware features
 and a cost-aware ordering policy. We do not compare our figures with the challenge results, because the
 evaluation periods and protocols differ.
 
@@ -259,34 +262,30 @@ the seasonal naive forecast falls back to the mean of the last 13 weeks.
 
 \subsection{From per-step forecasts to a three-week quantile}
 
-The policy needs a quantile of the sum of three weekly demands. For models that return per-step quantiles we
-consider two aggregations: (a) independent sampling from the per-step distributions and the quantile of the
-sum, and (b) the sum of the per-step quantiles. For models that return point forecasts (classical methods,
-Kumo and the benchmark forecast), the distribution comes from the empirical residuals of the last 26 order
-weeks whose three-week demand is already known at order time, scaled by the 13-week mean demand of each
-series, aggregated with (a), (b) or (c) the residuals of the three-week sum. The hybrid needs no aggregation:
-its quantile model is trained on $y_{3,k}$. Table~\ref{tab:models} summarizes the models.
+The policy needs a quantile of the sum of three weekly demands. The quantile model of the hybrid is trained on
+$y_{3,k}$ directly. For the other models, the per-step forecasts are aggregated into a three-week quantile by
+one of three methods, chosen on validation (Appendix~\ref{app:aggregation}). Table~\ref{tab:models} summarizes the models.
 
 \begin{table}[t]
   \centering
-  \caption{Models compared. Information: last week of sales used at order time $t$.}
+  \caption{Models compared (references in Section~\ref{sec:methods}). Information: last week of sales used at order time $t$.}
   \label{tab:models}
   \small
   \begin{tabularx}{\textwidth}{@{}l l L l >{\raggedright\arraybackslash}p{3.2cm}@{}}
     \toprule
     Type & Model & Architecture & Information & Training on VN2 \\
     \midrule
-    Rule & VN2 benchmark \citep{vn2dataset} & moving average $\times$ seasonal factor & $t-1$ & none \\
-    Classical & Croston SBA \citep{syntetos2005sba} & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
-    Classical & TSB \citep{teunter2011tsb} & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
-    Classical & AutoETS \citep{hyndman2002ets} & exponential smoothing (state space) & $t-1$ & refit weekly \\
+    Rule & VN2 benchmark & moving average $\times$ seasonal factor & $t-1$ & none \\
+    Classical & Croston SBA & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
+    Classical & TSB & exponential smoothing (intermittent demand) & $t-1$ & refit weekly \\
+    Classical & AutoETS & exponential smoothing (state space) & $t-1$ & refit weekly \\
     Classical & Seasonal naive & seasonal naive (52 weeks) & $t-1$ & none \\
     Tabular ML & Hybrid, retrained & gradient-boosted trees + Prophet & $t-3$ (or $t-1$) & per batch (monitoring rules) \\
     Tabular ML & Hybrid, frozen & gradient-boosted trees + Prophet & $t-3$ (or $t-1$) & once, before 2023 \\
-    Foundation & Chronos-2 \citep{ansari2025chronos2} & transformer (encoder) & $t-1$ & none (zero-shot) \\
-    Foundation & TimesFM 2.5 \citep{das2024timesfm} & transformer (decoder) & $t-1$ & none (zero-shot) \\
-    Foundation & TiRex \citep{auer2025tirex} & xLSTM & $t-1$ & none (zero-shot) \\
-    Foundation & Kumo Forecast \citep{nvidia2026kumo} & frozen MOMENT encoder + trained head & $t-1$ & head: once, or per batch \\
+    Foundation & Chronos-2 & transformer (encoder) & $t-1$ & none (zero-shot) \\
+    Foundation & TimesFM 2.5 & transformer (decoder) & $t-1$ & none (zero-shot) \\
+    Foundation & TiRex & xLSTM & $t-1$ & none (zero-shot) \\
+    Foundation & Kumo Forecast & frozen MOMENT encoder + trained head & $t-1$ & head: once, or per batch \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -345,36 +344,11 @@ seasonal factors for the validation period use only data before 10 October 2022.
 context contains no observation at all, because the series has just started. These rows use the benchmark
 forecast, which is zero there, as for the other models without history.
 
-Table~\ref{tab:validation} lists the decisions. No model chooses $p = 0.833$. The validation curves are flat
+Table~\ref{tab:validation} in Appendix~\ref{app:validation} lists the decisions. No model chooses $p = 0.833$. The validation curves are flat
 near their minimum: for the hybrid with lag 1 the costs at 0.65 and 0.70 differ by €10, less than the
 standard deviation over seeds, and with lag 3 by €44.
 
-\begin{table}[t]
-  \centering
-  \caption{Decisions taken on the 2022 validation period (12 order weeks). Hybrid costs are means over 10
-  seeds. Aggr.: aggregation method. Cov.: share of rows with $S_k \geq y_{3,k}$ at $p = 0.833$ for the chosen aggregation method.}
-  \label{tab:validation}
-  \small
-  \begin{tabular}{@{}lccrr@{}}
-    \toprule
-    Model & Aggr. & Setting & Cov.\ at 0.833 & Val.\ cost (€) \\
-    \midrule
-    Hybrid, lag 3 & -- & $p = 0.65$ & -- & 10,612 \\
-    Hybrid, lag 1 & -- & $p = 0.65$ & -- & 10,694 \\
-    Benchmark + percentile & (b) & $p = 0.55$ & 0.824 & 11,145 \\
-    Benchmark, weeks of cover & -- & 3 weeks & -- & 11,168 \\
-    TSB & (b) & $p = 0.70$ & 0.761 & 11,221 \\
-    Croston SBA & (b) & $p = 0.70$ & 0.755 & 11,267 \\
-    Kumo (both variants) & (b) & $p = 0.75$ & 0.757 & 11,526 \\
-    Chronos-2 + covariates & (b) & $p = 0.70$ & 0.776 & 11,581 \\
-    TiRex & (b) & $p = 0.70$ & 0.779 & 12,088 \\
-    AutoETS & (b) & $p = 0.70$ & 0.769 & 12,215 \\
-    Chronos-2 & (b) & $p = 0.70$ & 0.765 & 12,261 \\
-    TimesFM 2.5 & (b) & $p = 0.75$ & 0.706 & 12,270 \\
-    Seasonal naive & (b) & $p = 0.60$ & 0.842 & 13,000 \\
-    \bottomrule
-  \end{tabular}
-\end{table}
+
 
 \subsection{Experimental setup and reproducibility}
 \label{sec:setup}
@@ -393,36 +367,10 @@ only for Kumo.
 2.15.0, with the checkpoints \path{amazon/chronos-2}, \path{google/timesfm-2.5-200m-pytorch} and
 \path{NX-AI/TiRex}.
 
-\paragraph{Compute.} Table~\ref{tab:compute} gives the time per order week. The zero-shot models used
-1.8--2.1 GB of memory per process.
+\paragraph{Compute.} Appendix~\ref{app:compute} gives the time per order week of each model
+(Table~\ref{tab:compute}). The zero-shot models used 1.8--2.1 GB of memory per process.
 
-\begin{table}[t]
-  \centering
-  \caption{Compute time per order week (s/week, all series). Single measurements.}
-  \label{tab:compute}
-  \small
-  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} l r c L@{}}
-    \toprule
-    Model & Hardware & s/week & GPU & Note \\
-    \midrule
-    Hybrid & Mac, container & $\approx 5$ & no & training of one version (mean and quantile model) \\
-    Croston SBA, TSB, seasonal naive & Mac, macOS & 0.05--0.06 & no & one validation pass, 584 series \\
-    AutoETS & Mac, macOS & 9.0 & no & one validation pass, 8 processes \\
-    Chronos-2 & Mac, macOS & 6 & no & 599 series \\
-    Chronos-2 + covariates & Mac, macOS & 106 & no & 599 series \\
-    TimesFM 2.5 & Mac, macOS & 40 & no & 599 series \\
-    TiRex & Mac, macOS & 66 & no & 599 series \\
-    Kumo, inference & PC, RTX 5060 & $\leq 2.2$ & yes & derived from logged step times (upper bound) \\
-    Kumo, head training & PC, RTX 5060 & 85--363 per head & yes & 3 epochs; grows with the training data \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
 
-The classical times were measured on macOS in one pass over the 12 validation weeks; the classical forecasts
-used in the results were computed in the container. The Kumo inference time is derived from logged step
-times: the interval between the start of the fixed-head step and the start of the next step (512~s for 107
-order weeks), minus the logged training time of its two heads (275~s); it includes data loading and is
-therefore an upper bound.
 
 \paragraph{Platform sensitivity.} The cost of the hybrid depends on the platform on which it is
 trained: with the same code, data, seed and promotion schedule, the published retrained hybrid costs
@@ -462,7 +410,7 @@ is worth €6,047.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.92\textwidth]{b_politica_frente_a_modelo.pdf}
+  \includegraphics[width=0.78\textwidth]{b_politica_frente_a_modelo.pdf}
   \caption{Cost over the 17 batches with the single-period critical ratio ($p = 0.833$) and with the
   percentile chosen on the 2022 validation, per model. For the rule, four and three weeks of cover. Hybrid
   values are means over 10 seeds.}
@@ -476,7 +424,8 @@ lowest cost, €51,823, is that of the calibrated rule (the benchmark with three
 hybrid with lag 3 costs €52,227 $\pm$ 198, about 0.8\,\% more on average; none of the 10 seeds falls below the
 calibrated rule (best seed: €51,874). The production run, which is seed 42 of this variant, costs €52,409,
 1.1\,\% more than the calibrated rule. The lag-1 variant costs €52,543 $\pm$ 381 and is not below the rule with
-any seed either. The frozen hybrid costs €53,990--54,142. Passing the benchmark forecast through the
+any seed either. The frozen hybrid costs €53,990--54,142 (Appendix~\ref{app:secondary},
+Table~\ref{tab:results-secondary}). Passing the benchmark forecast through the
 residual procedure to choose a percentile gives €53,527, more than changing its weeks of cover.
 
 The zero-shot foundation models cost between €57,761 (Chronos-2 with covariates) and €61,271 (TiRex), that is,
@@ -495,8 +444,8 @@ this configuration and not for Kumo in general.
   \centering
   \caption{Cost (€) with the settings chosen on the 2022 validation. Hybrid: mean $\pm$ standard deviation
   over 10 seeds. Columns 1--17, 1--13 (2023) and 14--17 (January--April 2024): batches. Diff.: relative to the calibrated rule. WAPE of the weekly mean forecast in weeks with
-  stock. $^\dagger$Feature tested after the January--April 2024 results were seen. $^\ddagger$Published
-  settings, for reference (not chosen on validation).}
+  stock. $^\ddagger$Published settings, for reference (not chosen on
+  validation). Frozen variants and the ``weeks since peak'' variants: Table~\ref{tab:results-secondary}.}
   \label{tab:results}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -507,11 +456,7 @@ this configuration and not for Kumo in general.
     VN2 benchmark, 3 weeks of cover (calibrated) & rule & -- & 51,823 & 41,639 & 10,184 & -- & 0.584 \\
     Hybrid, retrained, lag 3 & tabular & 0.65 & 52,227 $\pm$ 198 & 41,363 & 10,865 & +0.8\,\% & 0.563 \\
     Hybrid, retrained, lag 1 & tabular & 0.65 & 52,543 $\pm$ 381 & 41,621 & 10,922 & +1.4\,\% & 0.551 \\
-    Hybrid, retrained, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 53,283 $\pm$ 415 & 41,766 & 11,518 & +2.8\,\% & 0.562 \\
     VN2 benchmark + percentile & rule & 0.55 & 53,527 & 42,752 & 10,775 & +3.3\,\% & 0.584 \\
-    Hybrid, frozen, lag 1 & tabular & 0.65 & 53,990 $\pm$ 283 & 42,057 & 11,933 & +4.2\,\% & 0.561 \\
-    Hybrid, frozen, lag 3 & tabular & 0.65 & 54,142 $\pm$ 358 & 42,218 & 11,923 & +4.5\,\% & 0.575 \\
-    Hybrid, frozen, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 55,558 $\pm$ 476 & 42,918 & 12,639 & +7.2\,\% & 0.578 \\
     Chronos-2 + covariates & zero-shot & 0.70 & 57,761 & 43,709 & 14,052 & +11.5\,\% & 0.544 \\
     VN2 benchmark, 4 weeks of cover$^\ddagger$ & rule & -- & 57,870 & 46,003 & 11,868 & +11.7\,\% & 0.584 \\
     Hybrid, retrained, published run$^\ddagger$ & tabular & 0.833 & 59,453 & 44,794 & 14,659 & +14.7\,\% & 0.560 \\
@@ -530,7 +475,7 @@ this configuration and not for Kumo in general.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.92\textwidth]{a_coste_por_modelo.pdf}
+  \includegraphics[width=0.78\textwidth]{a_coste_por_modelo.pdf}
   \caption{Cost over the 17 batches with the settings chosen on the 2022 validation. Error bars: standard
   deviation over 10 seeds (hybrid).}
   \label{fig:cost}
@@ -547,7 +492,7 @@ and changes the cost by +€316 $\pm$ 455 (lower in 3 of 10 seeds).
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.8\textwidth]{c_wape_frente_a_coste.pdf}
+  \includegraphics[width=0.66\textwidth]{c_wape_frente_a_coste.pdf}
   \caption{WAPE of the weekly mean forecast against cost over the 17 batches, with the settings chosen on
   validation.}
   \label{fig:accuracy}
@@ -604,7 +549,7 @@ batch, the seed mean of the hybrid is below the rule in 7 of the 17 batches. The
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.85\textwidth]{d_diferencia_por_lote.pdf}
+  \includegraphics[width=0.7\textwidth]{d_diferencia_por_lote.pdf}
   \caption{Cost difference per batch with respect to the calibrated rule: retrained hybrid with lag 3 (mean
   and range over 10 seeds) and Chronos-2 with covariates.}
   \label{fig:period}
@@ -622,7 +567,7 @@ the calibrated rule.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.8\textwidth]{f_cascada_produccion.pdf}
+  \includegraphics[width=0.6\textwidth]{f_cascada_produccion.pdf}
   \caption{From the published run to the production run: cost over the 17 batches after each change, and the
   calibrated rule for reference. The vertical axis starts at €45,000.}
   \label{fig:production}
@@ -660,8 +605,8 @@ and percentile; a lower bound, since 20--30\,\% of the units are still unsold at
 the ratio becomes $b/(b + hW) \approx 0.71$, and the fixed point $p = b/(b + h\,W(p))$ lies between 0.69 and
 0.72 for every model, close to the 0.65--0.70 chosen by validation cost. The calibrated rule shows the same
 effect in its own terms: reducing the cover from four to three weeks lowers its cost by €6,047. The report of
-the VN2 winner also pairs its forecasting model with a cost-aware ordering policy whose target level trades off
-shortage and holding costs \citep{szablowski2026vn2}, which is consistent with the weight of the policy observed
+the VN2 winner, \citet{szablowski2026vn2}, also pairs its forecasting model with a cost-aware ordering policy whose target level trades off
+shortage and holding costs, which is consistent with the weight of the policy observed
 here; we do not compare figures, because the evaluation periods and protocols differ.
 
 \paragraph{What the validation period can and cannot tell.} The validation period chooses a percentile below
@@ -681,7 +626,7 @@ the direction of the change, not to estimate its size or the ranking of the mode
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.85\textwidth]{e_validacion_percentil.pdf}
+  \includegraphics[width=0.66\textwidth]{e_validacion_percentil.pdf}
   \caption{Validation cost (12 order weeks, 2022) against the percentile: retrained hybrid with lag 3 (mean
   over 10 seeds) and benchmark with a percentile; horizontal line: benchmark with three weeks of cover.}
   \label{fig:validation}
@@ -732,5 +677,107 @@ convergence.
 
 \bibliographystyle{plainnat}
 {\raggedright\bibliography{referencias}}
+
+
+\clearpage
+\appendix
+
+\section{Aggregation of per-step forecasts}
+\label{app:aggregation}
+
+The policy needs a quantile of the sum of three weekly demands. For models that return per-step quantiles we
+consider two aggregations: (a) independent sampling from the per-step distributions and the quantile of the
+sum, and (b) the sum of the per-step quantiles. For models that return point forecasts (classical methods,
+Kumo and the benchmark forecast), the distribution comes from the empirical residuals of the last 26 order
+weeks whose three-week demand is already known at order time, scaled by the 13-week mean demand of each
+series, aggregated with (a), (b) or (c) the residuals of the three-week sum. The hybrid needs no aggregation:
+its quantile model is trained on $y_{3,k}$.
+
+\section{Validation decisions}
+\label{app:validation}
+
+\begin{table}[H]
+  \centering
+  \caption{Decisions taken on the 2022 validation period (12 order weeks). Hybrid costs are means over 10
+  seeds. Aggr.: aggregation method. Cov.: share of rows with $S_k \geq y_{3,k}$ at $p = 0.833$ for the chosen aggregation method.}
+  \label{tab:validation}
+  \small
+  \begin{tabular}{@{}lccrr@{}}
+    \toprule
+    Model & Aggr. & Setting & Cov.\ at 0.833 & Val.\ cost (€) \\
+    \midrule
+    Hybrid, lag 3 & -- & $p = 0.65$ & -- & 10,612 \\
+    Hybrid, lag 1 & -- & $p = 0.65$ & -- & 10,694 \\
+    Benchmark + percentile & (b) & $p = 0.55$ & 0.824 & 11,145 \\
+    Benchmark, weeks of cover & -- & 3 weeks & -- & 11,168 \\
+    TSB & (b) & $p = 0.70$ & 0.761 & 11,221 \\
+    Croston SBA & (b) & $p = 0.70$ & 0.755 & 11,267 \\
+    Kumo (both variants) & (b) & $p = 0.75$ & 0.757 & 11,526 \\
+    Chronos-2 + covariates & (b) & $p = 0.70$ & 0.776 & 11,581 \\
+    TiRex & (b) & $p = 0.70$ & 0.779 & 12,088 \\
+    AutoETS & (b) & $p = 0.70$ & 0.769 & 12,215 \\
+    Chronos-2 & (b) & $p = 0.70$ & 0.765 & 12,261 \\
+    TimesFM 2.5 & (b) & $p = 0.75$ & 0.706 & 12,270 \\
+    Seasonal naive & (b) & $p = 0.60$ & 0.842 & 13,000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Compute time}
+\label{app:compute}
+
+\begin{table}[H]
+  \centering
+  \caption{Compute time per order week (s/week, all series). Single measurements.}
+  \label{tab:compute}
+  \small
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} l r c L@{}}
+    \toprule
+    Model & Hardware & s/week & GPU & Note \\
+    \midrule
+    Hybrid & Mac, container & $\approx 5$ & no & training of one version (mean and quantile model) \\
+    Croston SBA, TSB, seasonal naive & Mac, macOS & 0.05--0.06 & no & one validation pass, 584 series \\
+    AutoETS & Mac, macOS & 9.0 & no & one validation pass, 8 processes \\
+    Chronos-2 & Mac, macOS & 6 & no & 599 series \\
+    Chronos-2 + covariates & Mac, macOS & 106 & no & 599 series \\
+    TimesFM 2.5 & Mac, macOS & 40 & no & 599 series \\
+    TiRex & Mac, macOS & 66 & no & 599 series \\
+    Kumo, inference & PC, RTX 5060 & $\leq 2.2$ & yes & derived from logged step times (upper bound) \\
+    Kumo, head training & PC, RTX 5060 & 85--363 per head & yes & 3 epochs; grows with the training data \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The classical times were measured on macOS in one pass over the 12 validation weeks; the classical forecasts
+used in the results were computed in the container. The Kumo inference time is derived from logged step
+times: the interval between the start of the fixed-head step and the start of the next step (512~s for 107
+order weeks), minus the logged training time of its two heads (275~s); it includes data loading and is
+therefore an upper bound.
+
+\section{Secondary variants of the hybrid}
+\label{app:secondary}
+
+Table~\ref{tab:results-secondary} gives the variants of the hybrid that are not in Table~\ref{tab:results}: the
+frozen variants and the variants with the ``weeks since peak'' feature, with the same columns.
+
+\begin{table}[H]
+  \centering
+  \caption{Cost (€) of the secondary variants of the hybrid, with the settings chosen on the 2022 validation;
+  columns as in Table~\ref{tab:results}. Mean $\pm$ standard deviation over 10 seeds. $^\dagger$Feature tested
+  after the January--April 2024 results were seen.}
+  \label{tab:results-secondary}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.3cm}lcrrrrr@{}}
+    \toprule
+    Model & Type & $p$ & 1--17 & 1--13 & 14--17 & Diff. & WAPE \\
+    \midrule
+    Hybrid, retrained, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 53,283 $\pm$ 415 & 41,766 & 11,518 & +2.8\,\% & 0.562 \\
+    Hybrid, frozen, lag 1 & tabular & 0.65 & 53,990 $\pm$ 283 & 42,057 & 11,933 & +4.2\,\% & 0.561 \\
+    Hybrid, frozen, lag 3 & tabular & 0.65 & 54,142 $\pm$ 358 & 42,218 & 11,923 & +4.5\,\% & 0.575 \\
+    Hybrid, frozen, lag 3, weeks since peak$^\dagger$ & tabular & 0.70 & 55,558 $\pm$ 476 & 42,918 & 12,639 & +7.2\,\% & 0.578 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \end{document}
