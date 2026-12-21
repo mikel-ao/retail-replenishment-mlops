@@ -287,7 +287,8 @@ def fig_b(tab: pd.DataFrame) -> list[Path]:
                 markeredgewidth=1.5, linestyle="")
         ax.plot(r["val"], yi, marker=mk, markersize=7, color=col, markeredgecolor="white", markeredgewidth=0.8,
                 linestyle="")
-        ax.annotate("3 wk" if np.isnan(r["p"]) else f"p={r['p']:.2f}", (r["val"], yi), xytext=(-7, 0), textcoords="offset points", ha="right",
+        tag = "3 wk" if np.isnan(r["p"]) else f"p={r['p']:.2f}"
+        ax.annotate(tag, (r["val"], yi), xytext=(-7, 0), textcoords="offset points", ha="right",
                     va="center", fontsize=6.3, color="#444444",
                     bbox=dict(facecolor="white", edgecolor="none", pad=0.6))
     ax.axvline(bench, color="#191919", linewidth=1, linestyle="--")
