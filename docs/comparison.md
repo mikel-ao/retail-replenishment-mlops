@@ -7,7 +7,8 @@ percentile (0.833 and validated).
 
 ## Protocol details
 
-- **Order-time information.** VN2 allows sales up to *t−1*. The production hybrid uses row features up to
+- **Order-time information.** VN2 allows sales up to *t−1*. For every model, the inventory position (on hand
+  and in transit) uses the sales up to *t−1*. The production hybrid uses row features up to
   *t−3* by design (lag 3, a conservative choice); the comparison also runs it with lag 1
   (`experiments/zoo/lagged.py`, same code as `features.py` with the lags shifted). Time-series models receive
   the context up to *t−1* and forecast horizons 1, 2 and 3.
@@ -77,7 +78,7 @@ is about €280 ahead in 2023 with all 10 seeds and about €680 behind in Janua
 
 ## Kumo Forecast
 
-Frozen MOMENT-1-large encoder (~340 M parameters) and a trained forecasting head, in two variants (head
+Behind every other model except AutoETS at the validated percentile. Frozen MOMENT-1-large encoder (~340 M parameters) and a trained forecasting head, in two variants (head
 trained once before the first batch, or retrained at the start of each batch). Deterministic (fixed seed,
 deterministic algorithms), so one run per variant. Validation chooses method (b) and p = 0.75 for both. The
 head was trained for 3 epochs fixed a priori; the loss falls in all three epochs in the 20 trainings and still
@@ -90,8 +91,13 @@ work. Environment: Kumo-TS commit ad459475, torch 2.16.0+cu132, RTX 5060.
 ![From the published run to the new production run](img/comparativa/f_cascada_produccion.png)
 
 Published (0.833, version 1 trained on the Mac) €59,453 → all trained in the Linux container with its own
-promotions (+€1,250) → percentile 0.833 → 0.65 (−€8,294) → new production €52,409 (seed 42), €586 (1.1 %)
-above the calibrated benchmark.
+promotions (+€1,250, €60,703) → percentile 0.833 → 0.65 (−€8,294) → new production €52,409 (seed 42), €586
+(1.1 %) above the calibrated benchmark.
+
+The €60,703 differs from the €60,076 in the README ("How the project evolved") because they measure different
+things. Both are seed 42, all on Linux, at 0.833. The €60,076 keeps the published promotion schedule, so it
+isolates the platform (+€623). The €60,703 lets its own monitoring and duels decide the promotions, so it adds
+that effect.
 
 ## Figures
 
