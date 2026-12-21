@@ -178,7 +178,9 @@ def write_csv(tab: pd.DataFrame) -> None:
     for c in ("coste_lotes_1_17", "coste_sd_semillas", "coste_lotes_1_13", "coste_lotes_14_17",
               "frente_al_benchmark_calibrado"):
         out[c] = out[c].round(2)
-    for c in ("wape", "wape_sd_semillas", "cobertura", "s_sobre_y3"):
+    for c in ("wape", "wape_sd_semillas"):        # 3 decimales, como en el README y el artículo
+        out[c] = out[c].round(3)
+    for c in ("cobertura", "s_sobre_y3"):
         out[c] = out[c].round(4)
     CSV.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(CSV, index=False)
